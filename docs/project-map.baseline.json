@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "ForzaOverlay",
-  "snapshotAt": "2026-11-26T20:10:04+08:00",
+  "snapshotAt": "2026-11-30T17:24:47+08:00",
   "trackedRoots": [
     "src/",
     "app-dist-template/",
@@ -32,7 +32,9 @@
     },
     {
       "path": "AGENTS.md",
-      "lines": 312, "bytes": 25009, "sha256": "acd509aef62bc9667b5c3c7afa10dffad63b3efbdd5141de794121cd3a7aa5e2"
+      "lines": 332,
+      "bytes": 27407,
+      "sha256": "7975517aee925781fb66f0b01f221c947a0d08056f11698319ab00ffa3444ce6"
     },
     {
       "path": "app-dist-template/config/\u914d\u7f6e\u6587\u4ef6\u8bf4\u660e.txt",
@@ -90,7 +92,9 @@
     },
     {
       "path": "README.md",
-      "lines": 122, "bytes": 6550, "sha256": "7aed17973f5791a2dc73722a86424537d9682e20847557f57766f8d2dc8fdcc8"
+      "lines": 137,
+      "bytes": 7693,
+      "sha256": "6b34afc79f26ae71b041463971877dc9897b8265c1db95b190d893e0d1887a50"
     },
     {
       "path": "src/ForzaOverlay.App/app.manifest",
@@ -160,7 +164,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/ForzaOverlay.App.csproj",
-      "lines": 52, "bytes": 2494, "sha256": "f5826efb0ba41fec23a6c331b3dbfb0335dca5722f4df4d716fed4964d6d290a"
+      "lines": 52,
+      "bytes": 2494,
+      "sha256": "cb4b3dc1e4316352edcd7d05f1106e2ccbc242316f4d865d9aa4343a2b83d909"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/AltezzaGlyphCache.cs",
@@ -182,11 +188,15 @@
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/DriftChainScene.cs",
-      "lines": 1040, "bytes": 42153, "sha256": "c962f697b6a75ccf7fd169a134d714000c3974bebe80002b9ba6ee00f714db76"
+      "lines": 1040,
+      "bytes": 42153,
+      "sha256": "c962f697b6a75ccf7fd169a134d714000c3974bebe80002b9ba6ee00f714db76"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/EsScene.cs",
-      "lines": 1073, "bytes": 45769, "sha256": "116a21a7f4a1c69612061177ab57de37ea01bf7fb2db304357b5ba1c5f24b08f"
+      "lines": 1073,
+      "bytes": 45769,
+      "sha256": "116a21a7f4a1c69612061177ab57de37ea01bf7fb2db304357b5ba1c5f24b08f"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/GhostPanel.cs",
@@ -202,9 +212,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/HudScene.cs",
-      "lines": 1011,
-      "bytes": 41174,
-      "sha256": "4bc376c2535c0840ca7dc6e7a88fe5c4b4b4a84d3eada54bac5c353e63928caf"
+      "lines": 1024,
+      "bytes": 42078,
+      "sha256": "0912092d9ce01e486b5e78c77b1c8e0ecfc76e7a4cb51c7ba856226cf9d1798e"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/HudShared.cs",
@@ -226,7 +236,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/RingScene.cs",
-      "lines": 827, "bytes": 33288, "sha256": "f7827ee0d7267c8284c54281834674e8bef868ddaf34acfdd3598cded585e038"
+      "lines": 827,
+      "bytes": 33288,
+      "sha256": "f7827ee0d7267c8284c54281834674e8bef868ddaf34acfdd3598cded585e038"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/ShiftTreePanel.cs",
@@ -236,7 +248,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Services/AppServices.cs",
-      "lines": 213, "bytes": 6591, "sha256": "0c19c50f1995b85b223f12e8cf32306cb76d5b11c311b5134fe5db51d112e6b8"
+      "lines": 213,
+      "bytes": 6591,
+      "sha256": "0c19c50f1995b85b223f12e8cf32306cb76d5b11c311b5134fe5db51d112e6b8"
     },
     {
       "path": "src/ForzaOverlay.App/Services/AppStartupValidator.cs",
@@ -270,7 +284,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Services/PerformanceMonitor.cs",
-      "lines": 280, "bytes": 9628, "sha256": "6d281b4f1fcc820db8548064ecd4ac89c15a2c9b7816fb34445118693cd1a4da"
+      "lines": 280,
+      "bytes": 9628,
+      "sha256": "6d281b4f1fcc820db8548064ecd4ac89c15a2c9b7816fb34445118693cd1a4da"
     },
     {
       "path": "src/ForzaOverlay.App/Services/ProcessPrivilege.cs",
@@ -334,7 +350,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Ui/SettingsWindow.xaml.cs",
-      "lines": 1266, "bytes": 39699, "sha256": "a3670975878564621bb4ccb09331de2a8341c761da3f74b27b4fc2e81be686ca"
+      "lines": 1266,
+      "bytes": 39699,
+      "sha256": "a3670975878564621bb4ccb09331de2a8341c761da3f74b27b4fc2e81be686ca"
     },
     {
       "path": "src/ForzaOverlay.App/Ui/UpdateWindow.xaml",
@@ -404,7 +422,9 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Diagnostics/PerfRecorder.cs",
-      "lines": 822, "bytes": 24548, "sha256": "64a6526cd5d247a2b72b2a5178147a241c13837c8552e2cf53ca610773d9a7f9"
+      "lines": 822,
+      "bytes": 24548,
+      "sha256": "64a6526cd5d247a2b72b2a5178147a241c13837c8552e2cf53ca610773d9a7f9"
     },
     {
       "path": "src/ForzaOverlay.Core/ForzaOverlay.Core.csproj",
@@ -414,7 +434,9 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Learning/ShiftPointLearner.cs",
-      "lines": 904, "bytes": 38035, "sha256": "75ef919055e95745051aa865a9651c9ebed4f1f98b0f23f946f34ba5b1fa3b15"
+      "lines": 1047,
+      "bytes": 46177,
+      "sha256": "4128221ce0bd3d7e43fe056598ec0e2a69845015869928437206c997d4eb9478"
     },
     {
       "path": "src/ForzaOverlay.Core/Monitoring/ForzaGameKind.cs",

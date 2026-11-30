@@ -90,6 +90,14 @@ public sealed class ShiftPointLearner
     /// </summary>
     private const double CutSaturationRatio = 0.99;
     private const double MaxWotTolerance = 0.99;
+
+    // 自动挡红区**刻意不设下限**（2026-11-30 用户拍板）：
+    //   ① 照搬参考仓库的 `_is_plausible()`（候选 ≥ max_wot × 0.99）是下限式校验，
+    //      而我们的候选是**系统性偏低**的升挡点，照搬会把正确值全拒掉、永远回落到固定比例；
+    //   ② 也考虑过借 `CutMinRpmRatio`(0.75) 兜底，但那本是断油窗口的**采样门槛**，
+    //      与「红区合理下限」不是一回事 —— 实测 car 2993 升挡中位只有 74.6%，会被直接顶掉。
+    //   ③ 现有 `Math.Clamp(..., 0.50, 0.98)` 已兜住最坏情况，不再叠加新的魔法数字。
+    // B 只做**上界**钳制（换挡点不可能高于已跑到的最高 WOT 转速），见 GetRedlineRatio。
     private const double SteerHoldThreshold = 0.30;
     private const int SteerHoldLimitMs = 500;
     private const int CutRelearnDeviationCount = 5;
@@ -190,6 +198,35 @@ public sealed class ShiftPointLearner
     private double _lastSlip;
 
     /// <summary>
+    /// **当前档位内见过的最高转速**，升挡时作为样本取走（而不是 `_lastRpm`）。
+    /// <para>
+    /// 为什么不能用 `_lastRpm`（2026-11-30 定）：那是「进入换挡前最后一帧」的转速。
+    /// 自动挡升挡是个**过程** —— 转速先掉、档位号后变，等我们检测到档位变化时，
+    /// 转速已经掉了 350~630 转（实测 3960/2993），换挡越慢掉得越多，
+    /// 表现为「档位少的车红区偏低」。
+    /// </para>
+    /// <para>
+    /// 档内峰值**不依赖抓住换挡那一帧**：只要这一档里见过一次高转就记下，
+    /// 多次拉转后自然逼近真峰值。硬证据是 `MaxWotRpm`（同样来自逐帧采样）能到 88.4~88.7%，
+    /// 而升挡中位只有 74.6~84.9% —— 说明峰值帧**确实被收到过**，只是没被当成样本。
+    /// </para>
+    /// </summary>
+    private int _peakGear;
+
+    private double _gearPeakRpm;
+
+    /// <summary>
+    /// 上一次打日志时的原始档位号（含 11 / 0 / -1），只为「换挡中」诊断行去重。
+    /// <para>
+    /// **当前无人读写** —— 用它的那段日志已在 2026-11-30 注释停用（原因见 `Update()` 末尾）。
+    /// 保留字段是为了取消注释即可恢复，不必再造一遍。
+    /// </para>
+    /// </summary>
+#pragma warning disable CS0414 // 诊断日志停用后暂时没有写入方，恢复那段代码即可消警
+    private int _lastLoggedGear = int.MinValue;
+#pragma warning restore CS0414
+
+    /// <summary>
     /// 最近 <see cref="SteerHistoryMs"/> 内的「转向绝对值峰值」。
     /// <para>
     /// 升档那一帧的转向**不可信**：自动挡在弯中会压住不升档，等回直线才升 ——
@@ -286,12 +323,62 @@ public sealed class ShiftPointLearner
                 Diagnostics.Write($"[档位] {_lastGear} -> {gear} 转速={packet.CurrentEngineRpm:F0} 油门={packet.ThrottleNormalized:F2} 滑移={AverageSlip(packet):F2}");
             }
 
+            // 档内峰值必须**在 ObserveUpshift 之后**维护：换挡那一帧先由 ObserveUpshift 取走旧档峰值，
+            // 这里再清零，否则新档的低转会顶掉旧档的真实峰值。
+            // 档位变了（升/降都算）→ 本帧不采样，避免「降档瞬间被拖到限速器」那种脏峰值入库。
+            if (gear != _peakGear)
+            {
+                _peakGear = gear;
+                _gearPeakRpm = 0;
+            }
+            else if (packet.CurrentEngineRpm > _gearPeakRpm && IsPeakSampleEligible(packet))
+            {
+                _gearPeakRpm = packet.CurrentEngineRpm;
+            }
+
             _lastGear = gear;
             _lastRpm = packet.CurrentEngineRpm;
             _lastThrottle = packet.ThrottleNormalized;
             _lastSteer = packet.SteerNormalized;
             _lastSlip = AverageSlip(packet);
         }
+
+        // 【已停用 2026-11-30】换挡中（11）的逐帧诊断日志，保留代码备查，不再执行。
+        //
+        // 当初为什么加：旧日志只打 1~10 档，把 11（换挡中）整段藏掉了，
+        // 于是「换挡中间隔了几帧」「峰值帧是不是被漏掉了」从日志里根本判不出来 ——
+        // 而这正是自动挡红区偏低那张案子里唯一没被排除的不确定性。
+        // 加上之后确实派上了用场：实测 3960 的峰值 8436 与帧值 7868 相差 568 转，
+        // 证实峰值帧在换挡过程中会被整帧漏掉，也就此确认了「档内峰值」修法方向正确。
+        //
+        // 为什么又关掉：`Diagnostics.Write` 每次调用都会开关一次文件（见 AGENTS §12 的同一条教训），
+        // 而这段是**逐次换挡**触发的，不是出错才打 —— 实测一轮 12 分钟就写了 234 行、
+        // 占整份日志 36% 的篇幅（658 行里 234 行），日常游玩会持续膨胀日志目录。
+        // 验证目的已经达成，留着只有成本没有收益。
+        //
+        // 以后要重新排查漏帧，取消下面整段注释即可（`_lastLoggedGear` 字段也一并保留着）。
+        //if (gear != _lastLoggedGear)
+        //{
+        //    if (gear == 11 || _lastLoggedGear == 11)
+        //    {
+        //        Diagnostics.Write(
+        //            $"[换挡中] {_lastLoggedGear} -> {gear} 转速={packet.CurrentEngineRpm:F0} 峰值={_gearPeakRpm:F0}");
+        //    }
+        //
+        //    _lastLoggedGear = gear;
+        //}
+    }
+
+    /// <summary>
+    /// 档内峰值是否采信。**打滑路段整段丢弃**（2026-11-30 用户拍板）：
+    /// 打滑时轮胎空转会把转速糊高，那个峰值不是这台车真实能到的转速；
+    /// 代价是打滑路段的升挡点学不到 —— 用户原话「打滑还加速那是争分夺秒的比赛，我们不记录」。
+    /// 口径与升挡样本门槛（`ShiftSamplingThrottle` / `ShiftSamplingSlip`）保持一致。
+    /// </summary>
+    private static bool IsPeakSampleEligible(in ForzaDataPacket packet)
+    {
+        return packet.ThrottleNormalized >= ShiftSamplingThrottle
+            && AverageSlip(packet) <= ShiftSamplingSlip;
     }
 
     /// <summary>红区起点占最大转速的比例，供绘制红线区起点。</summary>
@@ -323,7 +410,15 @@ public sealed class ShiftPointLearner
             double? shiftRpm = GetMedianShiftRpm(packet);
             if (shiftRpm is double autoShift && autoShift > 0)
             {
-                return Math.Clamp(autoShift / max, 0.50, 0.98);
+                return Math.Clamp(ClampToMaxWot(packet, autoShift) / max, 0.50, 0.98);
+            }
+
+            // 一条样本都没有时的兜底：用「全油门跑到过的最高转速」。
+            // 它不依赖采样时机，比固定 0.90 更贴近这台车实际能到的地方。
+            double maxWot = ValidMaxWotRpm(packet);
+            if (maxWot > 0)
+            {
+                return Math.Clamp(maxWot / max, 0.50, 0.98);
             }
 
             return AutoRedlineRatio;
@@ -335,6 +430,46 @@ public sealed class ShiftPointLearner
         double redline = max - (margin * factor);
 
         return Math.Clamp(redline / max, 0.50, 0.98);
+    }
+
+    /// <summary>
+    /// 有效的 `MaxWotRpm`；触到满表（饱和）时视为脏值返回 0。
+    /// <para>
+    /// 实测 car 1124 的 `MaxWotRpm` 被强行降档拖到 7999.995（= EngineMaxRpm），
+    /// 这种值拿去当红区或当上界会把红区钉死在满表，必须先挡掉。
+    /// </para>
+    /// </summary>
+    private double ValidMaxWotRpm(in ForzaDataPacket packet)
+    {
+        double max = packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 8000;
+
+        lock (_gate)
+        {
+            if (!_profiles.TryGetValue(BuildKey(packet), out ShiftPointProfile? profile))
+            {
+                return 0;
+            }
+
+            double maxWot = profile.MaxWotRpm;
+            return maxWot > 0 && maxWot < max * CutSaturationRatio ? maxWot : 0;
+        }
+    }
+
+    /// <summary>
+    /// B 的**上界**钳制：升挡点不可能高于这台车全油门实际跑到过的最高转速。
+    /// <para>
+    /// 注意方向 —— 参考仓库的 `_is_plausible()` 是**下限**校验，不能照搬（理由是候选系统性偏低，
+    /// 见 <see cref="SteerHoldThreshold"/> 上面的说明）。这里只往**低**处挡，不会误伤正确值。
+    /// </para>
+    /// <para>
+    /// 对 3960/2993 这类「偏低」的车它**不会触发**（8068 &lt; 8424、3880 &lt; 4598），
+    /// 真正起作用的是 A（档内峰值）；B 专门对付将来可能出现的「样本偏高」脏值。
+    /// </para>
+    /// </summary>
+    private double ClampToMaxWot(in ForzaDataPacket packet, double shiftRpm)
+    {
+        double maxWot = ValidMaxWotRpm(packet);
+        return maxWot > 0 && shiftRpm > maxWot ? maxWot : shiftRpm;
     }
 
     /// <summary>(预警、最佳换挡) 的转速比例，供换挡提示。</summary>
@@ -476,16 +611,19 @@ public sealed class ShiftPointLearner
         {
             if (_profiles.TryGetValue(BuildKey(packet), out ShiftPointProfile? profile))
             {
-                double[] values = profile.Shifts
+                double[] sorted = profile.Shifts
                     .Where(sample => sample.Gear > 1 && sample.Rpm > 0)
                     .TakeLast(RecentShiftSampleCount)
                     .Select(sample => sample.Rpm)
                     .OrderBy(rpm => rpm)
                     .ToArray();
 
-                if (values.Length >= MinShiftSamplesForRedline)
+                if (sorted.Length >= MinShiftSamplesForRedline)
                 {
-                    return values[values.Length / 2];
+                    // 2026-11-30 修：原本写的是 `values[values.Length / 2]`，
+                    // 偶数条时取的是**上一个元素**而不是中间两个的平均值 —— 样本 1→2 条时取值会跳变。
+                    // 改走统一的 Median()，与断油点同一个口径。
+                    return Median(sorted.ToList());
                 }
             }
         }
@@ -763,14 +901,19 @@ public sealed class ShiftPointLearner
             return;
         }
 
+        // 取**本档位内见过的最高转速**，而不是 `_lastRpm`（上一帧）。
+        // `_lastRpm` 是「换挡前最后一帧」，自动挡掉转过程中档位号才变，用它天然偏低 350~630 转。
+        // 峰值没采到时（例如这一档全程打滑）才退回 `_lastRpm`，保证不会丢样本。
+        double sampledRpm = _gearPeakRpm > 0 ? _gearPeakRpm : _lastRpm;
+
         bool cleanSample = _lastThrottle >= ShiftSamplingThrottle
             && Math.Abs(_lastSteer) <= ShiftSamplingSteer
             && _lastSlip <= ShiftSamplingSlip
-            && _lastRpm > 0;
+            && sampledRpm > 0;
         if (!cleanSample)
         {
             Diagnostics.Write(
-                $"[换挡学习] 跳过 {_lastGear}->{gear}: 油门={_lastThrottle:F2} 转向={_lastSteer:F2} 滑移={_lastSlip:F2} 转速={_lastRpm:F0}");
+                $"[换挡学习] 跳过 {_lastGear}->{gear}: 油门={_lastThrottle:F2} 转向={_lastSteer:F2} 滑移={_lastSlip:F2} 峰值={_gearPeakRpm:F0} 转速={_lastRpm:F0}");
             return;
         }
 
@@ -786,8 +929,8 @@ public sealed class ShiftPointLearner
         }
 
         Diagnostics.Write(
-            $"[换挡学习] 记录 {_lastGear}->{gear}: 转速={_lastRpm:F0} 转向={_lastSteer:F2} 转向峰={peakSteer:F2} 油门={_lastThrottle:F2} 滑移={_lastSlip:F2}");
-        AddShiftSample(profile, _lastGear, _lastRpm);
+            $"[换挡学习] 记录 {_lastGear}->{gear}: 峰值={sampledRpm:F0} 帧值={_lastRpm:F0} 转向={_lastSteer:F2} 转向峰={peakSteer:F2} 油门={_lastThrottle:F2} 滑移={_lastSlip:F2}");
+        AddShiftSample(profile, _lastGear, sampledRpm);
     }
 
     /// <summary>

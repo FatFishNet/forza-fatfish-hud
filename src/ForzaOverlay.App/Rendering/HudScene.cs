@@ -777,11 +777,24 @@ public sealed class HudScene : IDisposable
         }
         else
         {
-            // 自动挡：红区从换挡点开始，第 4 颗灯放在红区之后一点。
-            double? autoShift = _shiftLearner.GetShiftPointRpm(_packet);
-            shiftHintRatio = autoShift is double autoShiftRpm && autoShiftRpm > 0
-                ? Math.Clamp(autoShiftRpm * 1.02 / maxRpm, 0.30, 0.98)
-                : Math.Min(0.98, redlineRatio + 0.03);
+            // 自动挡（2026-11-30 用户拍板改法）：第 4 颗灯 = 红区内三分之一 **且** 当前已到最高档。
+            //   半程城市驾驶 3 档拉到红区 1/3 不点亮；只有在最高档冲击极速时才亮。
+            //   旧逻辑是「换挡点 × 1.02」，红区一修到换挡点上就跑到换挡点之后、永远不亮，
+            //   且与红区互相矛盾（红区之前就亮），用户实测就是这个症状。
+            // 手动挡那一支（learned = true）**一行没动** —— 它现在与游戏原生仪表一致，不能碰。
+            shiftHintRatio = redlineRatio + ((1.0 - redlineRatio) / 3.0);
+            shiftHintRatio = Math.Clamp(shiftHintRatio, 0.30, 0.98);
+
+            // 迟滞 150 转：避免指针在阈值上抖动时第 4 颗灯闪烁。
+            bool atTopGear = _packet.GearNumber >= 1
+                && _packet.GearNumber == _shiftLearner.GetMaxGearSeen(_packet);
+            bool reached = _packet.CurrentEngineRpm / maxRpm >= shiftHintRatio + (1.5 * 0.01);
+
+            if (!atTopGear || !reached)
+            {
+                // 顶到 1.0 以上 = 永不点亮（DrawRgb3Hint 的 lit 判定是 ratio >= shiftRatio）。
+                shiftHintRatio = 1.01;
+            }
         }
 
         float rpmRatio = (float)Math.Clamp(_packet.CurrentEngineRpm / maxRpm, 0f, 1.1f);
