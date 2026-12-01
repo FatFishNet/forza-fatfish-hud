@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "ForzaOverlay",
-  "snapshotAt": "2026-11-30T17:24:47+08:00",
+  "snapshotAt": "2026-11-30T21:49:29+08:00",
   "trackedRoots": [
     "src/",
     "app-dist-template/",
@@ -16,7 +16,7 @@
     "*.log",
     "docs/"
   ],
-  "fileCount": 94,
+  "fileCount": 172,
   "files": [
     {
       "path": ".gitattributes",
@@ -542,9 +542,9 @@
     },
     {
       "path": "tools/README.md",
-      "lines": 284,
-      "bytes": 11526,
-      "sha256": "78f09c508df91c368587f3c358c8e70865fde25189e74ef0daca045383591543"
+      "lines": 415,
+      "bytes": 17535,
+      "sha256": "37777d0e581cd320bee5ddd256f7d3058bfd4a4038061b74350185304b2f6ab9"
     },
     {
       "path": "tools/render.py",
@@ -581,6 +581,474 @@
       "lines": 229,
       "bytes": 7862,
       "sha256": "41e866ac0fc867e566958b3bbb0dd06f68cc7c951a3eea3c2d52fbb721d71a0e"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-cruise.png",
+      "lines": 0,
+      "bytes": 101367,
+      "sha256": "2847b65b79a4c344c69a9f642b0edda7a5cd23899ea3c8f6caea72542a650d91"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-full-rpm.png",
+      "lines": 0,
+      "bytes": 100842,
+      "sha256": "e1e3d380535f81d0c86bb133681686d0852d6a6b6c71ef8f9de8a6c21f89b44e"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-gear-11.png",
+      "lines": 0,
+      "bytes": 100442,
+      "sha256": "67f98eaae397bb4a75bd359eb2b68f7b8c45bb7b7b990d347a7eaf63c8985972"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-hot-tires.png",
+      "lines": 0,
+      "bytes": 101482,
+      "sha256": "2c108c74b8b2173b15c32193d53f80f6f336847aae9d00e25290c6a701bb11ad"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-reverse.png",
+      "lines": 0,
+      "bytes": 101233,
+      "sha256": "c5eae978a44fbbbadc81dcfd1ebef3e8ddc55262813b6e0122a0ca919101290a"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-three-gauges.png",
+      "lines": 0,
+      "bytes": 101368,
+      "sha256": "455fc3c91f86557cdd81ab0617a726068a426facd456f1d2e57a04eb1ea5cc2d"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-vacuum.png",
+      "lines": 0,
+      "bytes": 101436,
+      "sha256": "7b060624a68e2ab15c1cbea4d065a2de3a70a658a053cebf804625c36d4fe0aa"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-zero.png",
+      "lines": 0,
+      "bytes": 100755,
+      "sha256": "1e4684ed5e1373cb04d9562f8a417b50cd1093d9e49d820188d550b8328f96e6"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-classic-rows.png",
+      "lines": 0,
+      "bytes": 22568,
+      "sha256": "0171109336a4e508013297e0823128d0b336890546838ffe207d11cce77a3317"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-cruise.png",
+      "lines": 0,
+      "bytes": 22256,
+      "sha256": "0336b566ff60a987c9fd3e887a8beb55e81b983586f09617f89df1b81e00beae"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-full-rpm.png",
+      "lines": 0,
+      "bytes": 23552,
+      "sha256": "8d81978da8fc4761f579f491184d1f292ca1a6e59efca3cff4c5d1862629e7ca"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-gear-11.png",
+      "lines": 0,
+      "bytes": 22068,
+      "sha256": "2aa63d0af55f4d6b28452ffc00234829dbf569d4ef926ced1aac9d4fca9b1d55"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-hot-tires.png",
+      "lines": 0,
+      "bytes": 22332,
+      "sha256": "d914033a956a028f3bdf619267251c6431fe784f5b202705be703a5d6f05c366"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-reverse.png",
+      "lines": 0,
+      "bytes": 21806,
+      "sha256": "4fed12e5d53d57005964668054d72e70f0b402ad1ea2095be96d0cff9cce73d8"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-vacuum.png",
+      "lines": 0,
+      "bytes": 22321,
+      "sha256": "7b00d755c7a4e30a038504054353987ad4353d442e73fdf241978841baf9457f"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-zero.png",
+      "lines": 0,
+      "bytes": 20615,
+      "sha256": "6972f946df50d7181226cd0a7d21f0fe93bdacb93b7c3ac3c8d6190512be9c64"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-cruise.png",
+      "lines": 0,
+      "bytes": 35598,
+      "sha256": "bfed50b21dcdc21fae6ee3fb103876031a14a26a7562d2d1339f2e8b748a4519"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-full-rpm.png",
+      "lines": 0,
+      "bytes": 36538,
+      "sha256": "7bc927e80a60d182a07c2210a79d1f68dd246812bdf851feeac174650c6685c5"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-gear-11.png",
+      "lines": 0,
+      "bytes": 35432,
+      "sha256": "f950bda01699b9b3beb1228b4f45305ee8c2334aa6f13e86466a3ed5d204cd91"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-hot-tires.png",
+      "lines": 0,
+      "bytes": 35758,
+      "sha256": "94c95b056c888d5d15faeb70cd87bcccf9e41c6cdfe71330568a070ed5e27f5f"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-over-redline.png",
+      "lines": 0,
+      "bytes": 30439,
+      "sha256": "30d538d7b52c48f1a74f650e1203c9493ebbe912213312bd86e69ada3abcd569"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-redline.png",
+      "lines": 0,
+      "bytes": 32763,
+      "sha256": "21f035ca5ee7e5b5945deaf47edcf4d4cd67c2e3b9fdfadc92521a834bd25fad"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-reverse.png",
+      "lines": 0,
+      "bytes": 32139,
+      "sha256": "e3995e9e4706178153d72b4851941fb1dc446f4810615323e450410042730d79"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-vacuum.png",
+      "lines": 0,
+      "bytes": 35409,
+      "sha256": "413834322a6082fd2205172eb6f796563544ff617d535c39a4dbd15fb1485061"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-zero.png",
+      "lines": 0,
+      "bytes": 30856,
+      "sha256": "cc3a7425d79b37dd8d2cb31f3a9ace3782c97b9dbc8aae410ed791da49718f50"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-cruise.png",
+      "lines": 0,
+      "bytes": 66649,
+      "sha256": "36eba57fa75e117b816344630c023add11417f6f8f1ac7092171ed50a5d8b7b9"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-full-rpm.png",
+      "lines": 0,
+      "bytes": 67688,
+      "sha256": "53b3f97aba06e25dbe9e5da0c0ef9b106d9e3ea9c5c7319d689641e8cc438b30"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-gear-11.png",
+      "lines": 0,
+      "bytes": 65417,
+      "sha256": "502d464dac1153f2874d4fe01c06bf5ab76908211354a000eb29500dbbdb07d1"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-hot-tires.png",
+      "lines": 0,
+      "bytes": 66743,
+      "sha256": "d8af71e6d4c3d5dbe4dc8606b4ad7ae0b2fd73226ea3f00f1eb355ee143f7f8d"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-over-redline.png",
+      "lines": 0,
+      "bytes": 66581,
+      "sha256": "15e2fdae1d8bc754321fc2a196b53a4bdb7708a0bbd414a6f71b59d1986efd4c"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-redline.png",
+      "lines": 0,
+      "bytes": 66073,
+      "sha256": "d57a5579b797ddb36669172e761e63caf8b8645731db5dcdcf5d4ad551d08239"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-reverse.png",
+      "lines": 0,
+      "bytes": 66044,
+      "sha256": "a1106094812ca1a20d143be3a25be113c7f59fae0eb703d01b5de6ebfda921e6"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-vacuum.png",
+      "lines": 0,
+      "bytes": 66649,
+      "sha256": "36eba57fa75e117b816344630c023add11417f6f8f1ac7092171ed50a5d8b7b9"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-zero.png",
+      "lines": 0,
+      "bytes": 64740,
+      "sha256": "f3a89354443f5283ecdaef6f15118a28de06b2e85bf6b2a4eab45292acd1c4e0"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-cruise.png",
+      "lines": 0,
+      "bytes": 22835,
+      "sha256": "8f6cd66b96c6e36df80fd502ba62bea196f0792fefa80c76bc1eaa857b4ffe2d"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-full-rpm.png",
+      "lines": 0,
+      "bytes": 24649,
+      "sha256": "cd9ae785a6c514e5256e992f4c3474c3f256d8f9ed06497be0a39b760e33badc"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-gear-11.png",
+      "lines": 0,
+      "bytes": 23447,
+      "sha256": "a621acaae0dfbeb79f52e368ea4bc089afee6f252575a997f3772c11cfc11c2b"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-ghost-speed.png",
+      "lines": 0,
+      "bytes": 21714,
+      "sha256": "d1981326e42f2be39d6c9a723d1251232156a28084b6f9868350c54923d23a19"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-hot-tires.png",
+      "lines": 0,
+      "bytes": 22996,
+      "sha256": "531a1fd951d987553fc03b454dbd6bf0e54ab1be194dce5d585e98f6ebbf1ed7"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-reverse.png",
+      "lines": 0,
+      "bytes": 19813,
+      "sha256": "668027d19e27ea25e9dd40861bc688f68aaf6f793cf3937dfd151d3ff580f377"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-vacuum.png",
+      "lines": 0,
+      "bytes": 22888,
+      "sha256": "b5c911eb133c0c562918094b0c157a70e2d67dbc206a168853ad3830f42dc5b2"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-zero.png",
+      "lines": 0,
+      "bytes": 19334,
+      "sha256": "fb367a822a9b61bf56d155d5915bf4bb9e54128d4dad3789527d97ec19ada282"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-boost-gauge.png",
+      "lines": 0,
+      "bytes": 42615,
+      "sha256": "e4bbed63150daf74197aeb23c1399fcfc290e7b88d99a88555be9c5f73fa2141"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-cruise.png",
+      "lines": 0,
+      "bytes": 42818,
+      "sha256": "9989e6f3262beb6d3119b66bb4dd0c222c70336fb9ae737401d71a89c0501129"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-full-rpm.png",
+      "lines": 0,
+      "bytes": 43856,
+      "sha256": "d7e6b410d1546f2bbc0b5e714eea5d809186c8b6b272dac609c3f687c8528c20"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-gear-11.png",
+      "lines": 0,
+      "bytes": 43691,
+      "sha256": "f697ef4c7cfd810a5ece34006f7dfd6a3577f6466e3ff3b86806f60235ac3c98"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-hot-tires.png",
+      "lines": 0,
+      "bytes": 42746,
+      "sha256": "f7f96fdbaedafc1e8aae3baf09ca33b67fe245cb7946a53efee5b2693169c882"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-reverse.png",
+      "lines": 0,
+      "bytes": 41842,
+      "sha256": "1424ae0ada8496994a8bc7d34523b6cba497f6615a6cd97468a2ff792c5ba75b"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-vacuum.png",
+      "lines": 0,
+      "bytes": 42615,
+      "sha256": "e4bbed63150daf74197aeb23c1399fcfc290e7b88d99a88555be9c5f73fa2141"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-zero.png",
+      "lines": 0,
+      "bytes": 43323,
+      "sha256": "a4b4c84cc5731dcc87102fe9e70173d70b8e269af1dfd227cedc3dfb0b525ed2"
+    },
+    {
+      "path": "tools/verify/baseline/README.md",
+      "lines": 72,
+      "bytes": 2850,
+      "sha256": "dc450375fad5c60bc91ef673768a7c90d22be225eb562ff266c9e5f12177bcba"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-cruise.png",
+      "lines": 0,
+      "bytes": 33364,
+      "sha256": "4a22a8a2885d2a3c7d94f083132d13713e7ed75f9fb35367dd5380dbc59a80a9"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-full-rpm.png",
+      "lines": 0,
+      "bytes": 49316,
+      "sha256": "9301edd90d82253ee7d31d50e75d012904be193b842ed7550d388e92ad6520ce"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-gear-11.png",
+      "lines": 0,
+      "bytes": 46881,
+      "sha256": "10e264d9dccbc46a154c63f402dc211fd6a47778477cbf5d80bba17d0c07135e"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-hot-tires.png",
+      "lines": 0,
+      "bytes": 33714,
+      "sha256": "d42c6a8724edf25cebda7bcc99dfe4ca63192c0f906b5481de0e795e2cbc4fdf"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-over-redline.png",
+      "lines": 0,
+      "bytes": 48091,
+      "sha256": "948ba3e3e2dc0040ab365347847f8e04963a467621537952844e9377ac3d9b4f"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-redline.png",
+      "lines": 0,
+      "bytes": 33659,
+      "sha256": "5cec5ebbbbe964ffdfbfaa5a218ce630c8e2491f82c8c6fa71f0e2cc403f2ee1"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-reverse.png",
+      "lines": 0,
+      "bytes": 30525,
+      "sha256": "c743b818f01bb3f70c1ae58910cb1449adb00456dc9892b4051844991fb483a7"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-vacuum.png",
+      "lines": 0,
+      "bytes": 33300,
+      "sha256": "43b6b479b870df6d22dd544360b88183940919c8e0568c0341fa6a0798faf09d"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-zero.png",
+      "lines": 0,
+      "bytes": 28949,
+      "sha256": "e4f5d44ab7a934d5cc4079f095839a223311134999a752a94bdccab86960979a"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-cruise.png",
+      "lines": 0,
+      "bytes": 31175,
+      "sha256": "02370e7bc52decceb8c1a409b69acff47f5c41a040ffeddee7672673b059f72b"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-full-rpm.png",
+      "lines": 0,
+      "bytes": 31817,
+      "sha256": "f6813a24dbe476ad30d46efb1b7375b3306f31a400ac2d0dda633d879fd5966d"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-gear-11.png",
+      "lines": 0,
+      "bytes": 30811,
+      "sha256": "895df05ebc4fb93bfdf7f5956d4fc3f6e9275acc89604944a673b2daa0652f4a"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-hot-tires.png",
+      "lines": 0,
+      "bytes": 31219,
+      "sha256": "072d3e4fa1f401fbc62b695734adb0db0a4121280f5d654d1d5d7a134846cda4"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-leds.png",
+      "lines": 0,
+      "bytes": 31973,
+      "sha256": "7c31027da22b534a9c2e00c86c3685cb7a37fa5dab28815f75eb1819119b64cc"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-reverse.png",
+      "lines": 0,
+      "bytes": 28544,
+      "sha256": "f15536fa5db1c9bd342cffe3a8f62639887db4db37d12c638d59fcbeba848885"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-vacuum.png",
+      "lines": 0,
+      "bytes": 31175,
+      "sha256": "02370e7bc52decceb8c1a409b69acff47f5c41a040ffeddee7672673b059f72b"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-zero.png",
+      "lines": 0,
+      "bytes": 26327,
+      "sha256": "899674116e0c01a3b0fae6f1977a11c6d81a27955c112cde25ce0dd8c218a998"
+    },
+    {
+      "path": "tools/verify/FakeGameWindow.cs",
+      "lines": 257,
+      "bytes": 8749,
+      "sha256": "84c22a3071d9baa69e004c4c8293a1e19da13148e0904c5b8096fc315f220bce"
+    },
+    {
+      "path": "tools/verify/make_baseline.py",
+      "lines": 80,
+      "bytes": 2533,
+      "sha256": "0e5edfa484e28d8156318aa3df55ac86d522814d98f1a61689fabd6bcf9a8ce5"
+    },
+    {
+      "path": "tools/verify/Program.cs",
+      "lines": 609,
+      "bytes": 23972,
+      "sha256": "fe0748a4987404647769a802c7de536b6be1b0452c4e716c9972e6f52a66f83b"
+    },
+    {
+      "path": "tools/verify/ResourceProbe.cs",
+      "lines": 248,
+      "bytes": 10126,
+      "sha256": "0e1c54043461103feab83c6d35ca3d92b19f0b452c12bb03b56c0aba7b094d4a"
+    },
+    {
+      "path": "tools/verify/ScreenCapture.cs",
+      "lines": 223,
+      "bytes": 7783,
+      "sha256": "c9f5ffa4142024d5a68d55bb6b91477d02ed0a382171bc5a4e8463ed9bcf85df"
+    },
+    {
+      "path": "tools/verify/TelemetrySender.cs",
+      "lines": 167,
+      "bytes": 5344,
+      "sha256": "c16231a0adc287cc87856c04328d442b114a122ffd02c08861d3a7ee44ff5ac0"
+    },
+    {
+      "path": "tools/verify/Verify.csproj",
+      "lines": 28,
+      "bytes": 1172,
+      "sha256": "658e4bb02abca69ab25281cce76af3469f84fae9df34b62179398ebcd4ada85e"
+    },
+    {
+      "path": "tools/verify/VerifyOptions.cs",
+      "lines": 115,
+      "bytes": 4225,
+      "sha256": "f445bf9c76321abaaae86ad6891d15a4c6efb5a9113413f72dc2ce7d603f3681"
+    },
+    {
+      "path": "tools/verify/VerifyScenarios.cs",
+      "lines": 126,
+      "bytes": 5036,
+      "sha256": "a5b1131319a4efbe1a8e559bdf1e31a5b32c27f165de3ec63f2eb3c2159d71cb"
+    },
+    {
+      "path": "tools/verify/WindowEnumCheck.cs",
+      "lines": 138,
+      "bytes": 5040,
+      "sha256": "9d0b0b1291458afd75ff44d599c3dc0ef80ddcb0991030a0349139f96fe92624"
     }
   ]
 }

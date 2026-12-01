@@ -46,6 +46,10 @@ public static class HudLayoutDefaults
     public const double DriftChainWidth = 304;
     public const double DriftChainHeight = 289;
 
+    /// <summary>东京霓虹：原型盘面直径 292（R=146），四边各 5px → 302×302 正方形。</summary>
+    public const double TokyoNeonWidth = 302;
+    public const double TokyoNeonHeight = 302;
+
     public const double MinWidthRatio = 0.03;
     public const double MaxWidthRatio = 1.0;
 
@@ -136,5 +140,29 @@ public static class HudLayoutDefaults
     public static HudModuleLayout DriftChainDefault()
     {
         return new HudModuleLayout { X = 0.715, Y = 0.58, WidthRatio = 0.23 };
+    }
+
+    /// <summary>
+    /// 东京霓虹基准 302×302（正方形），参数由 <c>tools/layout_solve.py</c> 反推。
+    /// <para>
+    /// X / WidthRatio 取 0.715 / 0.26 —— 与同样方形的 **ES**（500×500，0.695 / 0.26）对齐，
+    /// 1920 宽下约 499px。**不要凭空填**：实测我曾按长条表的经验填 0.62，
+    /// 下边缘直接到 1.682，表盘一半在屏幕外。
+    /// </para>
+    /// <para>
+    /// ⚠️ **Y 必须按公式倒推**（Y 只定位顶边）：
+    /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
+    /// = Y + 0.26 × 1.778 × (302/302) = Y + 0.462（16:9）
+    /// 要下边缘 ≤ 1.0 → Y ≤ 0.538。这里取 **0.50**，下边缘 0.962，
+    /// 与 ES(0.962) / 漂移锁链(0.969) / NFS19(0.974) 同档。
+    /// </para>
+    /// <para>
+    /// 本项目**只按 16:9 适配**（2026-12-01 用户拍板）；21:9 下会越界属已知情况，
+    /// 现有 8 个模块同样如此（实测 7/8 越界）。
+    /// </para>
+    /// </summary>
+    public static HudModuleLayout TokyoNeonDefault()
+    {
+        return new HudModuleLayout { X = 0.715, Y = 0.50, WidthRatio = 0.26 };
     }
 }

@@ -74,6 +74,15 @@ internal sealed class SnapshotOptions
         new("06-boost-plus3", "增压 +3.00 bar：满压，指针在正压端", Speed: 180f, Gear: 4, Rpm: 5500f, Boost: 3f),
         new("07-rpm-zero", "转速 0：指针应停在刻度 0", Speed: 0f, Gear: 0, Rpm: 0f),
         new("08-rpm-max", "转速顶到最大转速：指针应到量程末端", Speed: 260f, Gear: 6, Rpm: 8000f),
+
+        // 这里**不要**加「量程为 0（菜单态）」的用例。
+        //
+        // 那个边界的正确处理在 `HudScene.EffectiveMaxRpm()`：先记住最后一次有效量程，
+        // 收到 0 时沿用它。而 snapshot 是离屏单帧工具，直接把 options.MaxRpm 递给场景，
+        // 根本不经过 HudScene 的状态机 —— 实测传 0 进去场景会按 0 重算整套刻度，
+        // 画出来的东西和真机行为无关（08 与「传 0」两张图差 455 像素、整幅变化）。
+        //
+        // 所以「菜单态沿用上次量程」只能靠 tools/verify 验（那边跑的是真 HudScene）。
     ];
 
     public static void PrintUsage()

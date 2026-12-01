@@ -69,7 +69,7 @@ public partial class SettingsWindow : Window
         HotkeyCombo.ItemsSource = hotkeyOptions;
         HotkeyCombo.SelectedIndex = Array.IndexOf(hotkeyOptions, _settings.HotkeyText);
 
-        string[] styleOptions = ["经典", "GHOST LADDER", "SHIFT TREE", "仿NFS19", "咬地鲨", "ES", "极简弧环", "漂移锁链"];
+        string[] styleOptions = ["经典", "GHOST LADDER", "SHIFT TREE", "仿NFS19", "咬地鲨", "ES", "极简弧环", "漂移锁链", "东京霓虹"];
         InstrumentStyleCombo.ItemsSource = styleOptions;
         InstrumentStyleCombo.SelectedIndex = _settings.InstrumentStyle switch
         {
@@ -80,6 +80,7 @@ public partial class SettingsWindow : Window
             HudInstrumentStyle.Es => 5,
             HudInstrumentStyle.Ring => 6,
             HudInstrumentStyle.DriftChain => 7,
+            HudInstrumentStyle.TokyoNeon => 8,
             _ => 0,
         };
 
@@ -479,6 +480,7 @@ public partial class SettingsWindow : Window
             5 => HudInstrumentStyle.Es,
             6 => HudInstrumentStyle.Ring,
             7 => HudInstrumentStyle.DriftChain,
+            8 => HudInstrumentStyle.TokyoNeon,
             _ => HudInstrumentStyle.Classic,
         };
 

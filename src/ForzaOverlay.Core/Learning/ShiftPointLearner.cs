@@ -106,6 +106,18 @@ public sealed class ShiftPointLearner
     private const int CutMinSamples = 20;
     private const int CutMinRises = 2;
     private const int CutMinFalls = 3;
+    /// <summary>
+    /// 1 档断油采样的**额外**滑移限制（比全档位阈值更严）。
+    /// <para>
+    /// 1 档齿比最密、扭矩放大最多，轮胎最容��空转，所以一直是单独收紧的
+    /// （旧实现就是 `GearNumber == 1 && slip > 1.2`）。
+    /// 2026-12-01 把断油滑移闸推广到全档位时，**千万不要把这条一起放宽到
+    /// <see cref="ShiftSamplingSlip"/>(1.5)** —— 那是把 1 档的限制变松，实测
+    /// `MaxWotRpm` 会爬到 98.4% 再次锁死红区。两条是「并集」关系，取更严的那个。
+    /// </para>
+    /// </summary>
+    private const double CutSlipGearOne = 1.2;
+
     private const double ShiftSamplingThrottle = 0.80;
     private const double ShiftSamplingSteer = 0.35;
     private const double ShiftSamplingSlip = 1.5;
@@ -493,15 +505,18 @@ public sealed class ShiftPointLearner
         }
     }
 
-    /// <summary>当前车辆是否已学到断油点。</summary>
+    /// <summary>
+    /// 当前车辆是否已学到断油点。
+    /// <para>
+    /// **必须走 <see cref="GetCutRpmInfo"/> 的判定，不能只看 `CutRpm > 0`**（2026-12-01 修）。
+    /// 旧实现直接读 `profile.CutRpm`，漏掉了饱和过滤 —— 对 car 1124 那种 7960（= 99.5% max）
+    /// 的存量脏值，它说「学到了」而 <see cref="GetCutInfo"/> 说「没学到」，
+    /// 同一个问题两个公开 API 给出**相反答案**。谁拿它做判断都会踩坑。
+    /// </para>
+    /// </summary>
     public bool HasLearnedCut(in ForzaDataPacket packet)
     {
-        lock (_gate)
-        {
-            return _profiles.TryGetValue(BuildKey(packet), out ShiftPointProfile? profile)
-                && profile.CutRpm is double cut
-                && cut > 0;
-        }
+        return GetCutRpmInfo(packet).Learned;
     }
 
     /// <summary>
@@ -701,8 +716,18 @@ public sealed class ShiftPointLearner
             return;
         }
 
-        // 1 档打滑时轮胎空转会把转速拉高甚至进断油，不能当作可用样本。
-        if (packet.GearNumber == 1 && AverageSlip(packet) > 1.2)
+        // 打滑时轮胎空转会把转速糊高，锯齿特征和真断油几乎一样，不能当作可用样本。
+        // **全档位生效，且 1 档额外收紧**（2026-12-01 修）：
+        //   ① 旧实现只挡 1 档（`GearNumber == 1 && slip > 1.2`），而实测 car 4232（自动挡）
+        //      是在 **3 档滑移 8.61 / 4 档 7.74** 的降档加速工况下学进假断油 8830 的，
+        //      那道闸对 2 档以上完全无效 → 已改成全档位。
+        //   ② ⚠️ **改的时候不能把 1 档的 1.2 一起放宽到 1.5**：1 档齿比最密，轮胎最容易空转，
+        //      原先单给它的是更严的 1.2。直接换成 `slip > ShiftSamplingSlip(1.5)` 等于**放宽了**
+        //      1 档，实测（2026-12-01 04:35 那局）`MaxWotRpm` 又爬到 8852（98.4%）。
+        //      现在两条并列：全档位 1.5 是**新增**下限，1 档 1.2 是**保留**的旧限制。
+        double slip = AverageSlip(packet);
+        if (slip > ShiftSamplingSlip
+            || (packet.GearNumber == 1 && slip > CutSlipGearOne))
         {
             _cutWindow.Clear();
             return;

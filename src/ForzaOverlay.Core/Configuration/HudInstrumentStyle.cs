@@ -18,4 +18,7 @@ public enum HudInstrumentStyle
 
     /// <summary>漂移锁链（FH5：紫→青渐变转速弧 + 红区斜纹，中央档位/车速 + 底部增压弧）。</summary>
     DriftChain = 7,
+
+    /// <summary>东京霓虹（FH6：青外环 + 品红转速弧，盘内城市剪影与扫描线，中央大档位/车速）。</summary>
+    TokyoNeon = 8,
 }

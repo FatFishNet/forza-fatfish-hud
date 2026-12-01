@@ -115,6 +115,17 @@ public static class HudModuleCatalog
         },
         new()
         {
+            Name = "行驶仪表 · 东京霓虹",
+            BaseWidth = HudLayoutDefaults.TokyoNeonWidth,
+            BaseHeight = HudLayoutDefaults.TokyoNeonHeight,
+            AccentColor = "#FFFF2D95",
+            FillColor = "#33FF2D95",
+            IsVisible = static settings => settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.TokyoNeon,
+            Read = static profile => profile.TokyoNeonLayout,
+            Write = static (profile, layout) => profile.TokyoNeonLayout = layout,
+        },
+        new()
+        {
             Name = "轮胎与悬挂面板",
             BaseWidth = HudLayoutDefaults.TireWidth,
             BaseHeight = HudLayoutDefaults.TireHeight,

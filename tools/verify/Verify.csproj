@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    阶段 1 验证器：伪游戏窗口 + 真实程序 + 资源采样。
+    与 tools/snapshot 一样是独立 csproj、**不进 .sln**，主程序编译发布完全不受影响。
+    它不做离屏渲染，所以不需要 InternalsVisibleTo，也不引用主程序集 ——
+    只把它当成一个外部进程启动，黑盒地看结果。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <AssemblyName>verify</AssemblyName>
+    <RootNamespace>ForzaOverlay.Tools.Verify</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!--
+      需要 UseWPF 只为一件事：WPF 自带的 PngBitmapEncoder（截图存 PNG）。
+      不引 System.Drawing.Common —— 那是额外 NuGet 依赖，AGENTS §5 不允许；
+      而 WPF 的 Imaging 已经在框架内。本项目主程序本来也是 WPF。
+    -->
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+
+</Project>

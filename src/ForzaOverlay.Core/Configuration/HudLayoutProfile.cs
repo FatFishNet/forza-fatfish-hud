@@ -18,6 +18,8 @@ public sealed class HudLayoutProfile
 
     public HudModuleLayout DriftChainLayout { get; set; } = HudLayoutDefaults.DriftChainDefault();
 
+    public HudModuleLayout TokyoNeonLayout { get; set; } = HudLayoutDefaults.TokyoNeonDefault();
+
     public HudModuleLayout TireLayout { get; set; } = HudLayoutDefaults.TireDefault();
 
     public HudModuleLayout PerfLayout { get; set; } = HudLayoutDefaults.PerfDefault();
