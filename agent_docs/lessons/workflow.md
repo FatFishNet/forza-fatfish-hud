@@ -19,7 +19,7 @@
 
 | 改动类型 | 必跑 | 可跳过 |
 |---|---|---|
-| **新增仪表**（从未有过） | `design_extract` → `render.py --shot` + 反向量图 → `layout_solve.py` → 写码 → `snapshot` → **`verify`** → `selftest` → `judge` → 补基线 | — |
+| **新增仪表**（从未有过） | `design_extract` → `render.py --shot` + 反向量图 → `layout_solve.py` → 写码 → `snapshot` → **`verify`（含性能对照）** → `selftest` → `judge` → 补基线 | — |
 | **改单个 `XxxScene.cs`**（只影响那一个样式） | `snapshot` 出新图对比 → **`verify --style <该样式>`** → `judge`**只判该样式** | 其它样式的 verify / judge |
 | **改共享渲染文件**（`HudScene` / `HudShared` / `ShiftTreePanel` / `GhostPanel`） | 同上 + **`judge` 必须全样式判一遍** | 无 |
 | **只改纯逻辑**（Learner、解析、判定） | `selftest` + **变异验证** | 全部图像工具 |
@@ -43,6 +43,42 @@
 
 `snapshot` 每张图新建场景、只渲一帧就结束，**测不出**：
 每帧绘制调用密度（东京霓虹每帧约 150 次 `FillRectangle`）、工作集是否抬到一档就不回落、句柄是否只增不减。
+
+#### ①-a 光看「通过」不够，必须把性能数字写进报告
+
+`verify` 的结论只有「通过 / 未通过」，那只判**有没有泄漏**，**不判性能水平**。
+东京霓虹 draw 2.05ms 和 Rally King 0.84ms 在报告里都写「通过」，从结论看不出差别。
+
+**所以每次改绘制 / 新增仪表，必须从 `app-work/logs/perf/*.csv` 提取这三组数，写进交付报告：**
+
+```powershell
+# verify 输出目录下的 perf csv，60Hz / 30s / 54 采样
+$f = Get-ChildItem '<verify输出目录>\app-work\logs\perf' -Filter *.csv |
+     Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$rows = @(Get-Content $f.FullName | Where-Object { $_ -notmatch '^#' -and $_.Trim() -ne '' })
+# 列：cpu=11  gpu=12  draw_p99=8  显存=14  工作集=15  句柄=17  alloc_kb=21
+```
+
+- **CPU 均值 / GPU 均值** —— 面板上显示的就是这两个
+- **draw 的均值 + p50 + p95** —— 均值会被启动首帧的离群点拉高，**p50 才是日常手感**
+- **显存均值**
+
+**参考值（2026-12-02 实测，RX 6750 GRE / 12 核 / 60Hz / 30s / 同机同口径）：**
+
+| 样式 | CPU 均 | GPU 均 | draw 均 | draw p50 | draw p95 | 显存 |
+|---|---|---|---|---|---|---|
+| `rally` | 0.66% | 0.88% | 0.84ms | **0.90** | 1.40 | 38MB |
+| `ring` | 1.05% | 0.83% | 0.94ms | **0.80** | 2.30 | 45MB |
+| `driftchain` | 1.08% | 0.77% | 1.12ms | **0.90** | 1.80 | 45MB |
+| `neon` | 1.27% | 1.06% | 2.05ms | **1.90** | 2.30 | 46MB |
+
+> ⚠️ **这些是「同一台机器上的相对参照」，不是绝对标准。** 换显卡 / 换 CPU 绝对值会整体平移，
+> 所以拿它判断的是**新仪表相对现有样式的倍率**，不是「超过 X ms 就算失败」。
+> 实测东京霓虹 draw p50 是 1.90，是 Rally King 的 2.1 倍 —— 那是它 220 个背景图元的
+> 设计密度决定的，**合理但必须说明**，不能默默略过。
+
+**判定口径**：新仪表 draw p50 若超过上表最快样式的 3 倍，报告里要写清原因
+（设计密度高？图元多？还是实现有浪费？）。写不出来就说明还没查清。
 
 ### ② 变异验证不能省（写断言时）
 
@@ -75,6 +111,28 @@
 `--style <新名>` 不是自动就有用例的，每个样式在 `VerifyScenarios.cs` 里独立定义。
 漏了这步会误以为「没必要跑」。
 
+### ⚠️ 新增仪表样式：UI 下拉要改三处（最容易漏且不报错）
+
+**2026-12-02 做 Rally King 时漏了这一步**：枚举、绘制、Catalog、HudScene 全接好，
+`verify` 11 用例全过，但用户打开设置**在下拉里找不到新样式**。
+
+根因：下拉选项是 `SettingsWindow.xaml.cs` 里**硬编码的另一套映射**，
+和 `HudInstrumentStyle` 枚举完全独立，**编译器不会检查两者是否同步**。
+
+`App/Ui/SettingsWindow.xaml.cs` 三处缺一不可：
+
+| 位置 | 漏了的后果 |
+|---|---|
+| `styleOptions` 数组追加显示名 | 下拉里看不到 |
+| `SelectedIndex = ... switch` 加 `HudInstrumentStyle.Xxx => N` | 选了重开显示成「经典」 |
+| `_settings.InstrumentStyle = ... switch` 加 `N => HudInstrumentStyle.Xxx` | 选了存不进去，重启就丢 |
+
+**自检**：`styleOptions.Length` 必须等于「枚举最大值 + 1」，
+且每个非零枚举值都同时出现在两个 switch 里。
+完整自检脚本见 `docs/HUD模块开发说明.md` §5 第 ⑧ 节。
+
+**别指望编译发现它** —— 两套映射各自合法，编译器只能看见各自内部的类型正确。
+
 ---
 
 ## 标准动作序列（改绘制时最常见的路径）
@@ -102,10 +160,16 @@ dotnet run --project tools\verify --no-build -- `
   --exe src\ForzaOverlay.App\bin\Debug\net8.0-windows\ForzaFatFishHUD.exe `
   --style neon --hold 30 -o temp\verify-neon
 
-# 5. 外观回归（有基线时）
+# 5. 【性能对照】从 perf csv 取 CPU/GPU/draw，跟参考值比（见「①-a」）
+#    verify 的「通过」只代表没泄漏，不代表不快
+$f = Get-ChildItem 'temp\verify-neon\app-work\logs\perf' -Filter *.csv |
+     Sort-Object LastWriteTime -Descending | Select-Object -First 1
+#    列：cpu=11 gpu=12 draw_p99=8 显存=14 工作集=15 句柄=17 alloc_kb=21
+
+# 6. 外观回归（有基线时）
 python tools\judge.py temp\verify-neon
 
-# 6. 编译结果必须报「N 警告 M 错误」，0 警告是交付标准
+# 7. 编译结果必须报「N 警告 M 错误」，0 警告是交付标准
 ```
 
 ---
@@ -137,10 +201,15 @@ python tools\judge.py temp\verify-neon
 |---|---|---|
 | 几何正确 | `snapshot` + 量图 | 画错位置/角度 |
 | 资源与长跑 | **`verify`** | 每帧分配、工作集上涨、句柄泄漏全看不见 |
+| **性能水平** | **`verify` 的 perf csv**（①-a） | 慢一倍也不知道；`verify` 只报「通过」 |
 | 逻辑回归 | `selftest` | 改坏算法 |
 | 外观回归 | `judge` | 悄悄改了别的样式 |
 
 **「编译通过 + 出图看着对 + 单测绿」不等于做完。**
+
+> **性能这条线是 2026-12-02 补的。** 起因：做完 Rally King 后用户问「有做性能测试吗」——
+> `verify` 其实已经采了数据，但我只报了「通过/未通过」，没把 draw 0.84ms vs 东京霓虹 2.05ms
+> 这个差异说出来。**数据一直在，缺的是把它读出来对照。**
 
 ---
 
@@ -148,7 +217,44 @@ python tools\judge.py temp\verify-neon
 
 - [ ] 编译结果报「N 警告 M 错误」，0 警告
 - [ ] `.cs` 文件 `lsp_diagnostics` 零错误
+- [ ] **新增仪表样式 → UI 下拉三处已改**（选项数组 / 加载映射 / 保存映射），选项数 = 枚举最大值+1
+- [ ] **性能数字已从 perf csv 提取并写进报告**（CPU/GPU/draw p50，与参考值对照）
 - [ ] 编码合规：`.cs`/`.md`/`.py` 一律 LF 无 BOM；`AGENTS.md` CRLF；`.ps1` 需 BOM
 - [ ] 改布局/尺寸 → 同步更新 `docs/HUD模块开发说明.md` 的基准尺寸
 - [ ] 新学到的坑 → 按模板写进对应 lessons 文件（六字段）
 - [ ] 不删 `temp/` 里的东西
+
+---
+
+## ⚠️ 跑 verify 前必须确认真游戏已退出
+
+**真游戏开着时跑 `verify`，结论完全不可信**（2026-12-02 踩过）。
+
+游戏和 verify 抢同一个 UDP `23333`：HUD 监听该端口，谁先发包就算谁的。
+游戏在跑时，截图收到的是**游戏真实状态**（实测 R 挡 / 0 km/h / 胎温 −18°C），
+verify 精心构造的用例值全被盖掉。
+
+更坑的是**它不报错** —— `verify` 依然打印「11 用例全 ✓」「结论：通过」，
+因为「通过」只判「亮像素占比够不够、有没有资源泄漏」，
+不判「收到的包是不是我发的」。我因此误报过一次「11/11 通过」。
+
+**跑前必查（三条都要空）**：
+
+```powershell
+Get-Process -Name 'forzahorizon6' -ErrorAction SilentlyContinue
+Get-Process -Name 'ForzaFatFishHUD' -ErrorAction SilentlyContinue
+Get-NetUDPEndpoint -LocalPort 23333 -ErrorAction SilentlyContinue
+```
+
+> 同源坑：**连续跑两个样式之间要等端口释放**（约 3 秒）。
+
+## 外观调整：一次只改一项
+
+**用户说「先做了看看效果」时，不要一次改多项**（2026-12-02 踩过）。
+
+那次我同时改了速度字号 45→40、SHIFT 灯位置、增压量程数字半径三项，
+出图后用户回「这个真不如之前的」——**三项一起动，分不清是哪项变差的**，
+只能全部回退重来。
+
+正确做法：**改一项 → 出一张图 → 用户确认保留 → 再动下一项。**
+多项叠加时，即使整体变好也可能因为某一项拖后腿而被整体否决。

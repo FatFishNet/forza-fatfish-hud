@@ -35,6 +35,10 @@ internal static class Program
             Console.WriteLine("C2 单元自检：配置升级兼容性");
             Console.WriteLine();
             ConfigCompatTests.RunAll();
+            Console.WriteLine();
+            Console.WriteLine("C3 单元自检：默认布局 16:9 边界");
+            Console.WriteLine();
+            LayoutBoundsTests.RunAll();
         }
         catch (Exception ex)
         {

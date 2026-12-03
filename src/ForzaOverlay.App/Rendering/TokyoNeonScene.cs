@@ -70,8 +70,10 @@ internal sealed class TokyoNeonScene : IDisposable
     /// <summary>数字圈半径（原型 102）。</summary>
     private const float NumR = 102f;
 
-    /// <summary>刻度格数（原型 18 格、每 2 格 1 大格 → 9 个数字标签 0~9）。</summary>
-    private const int TickCount = 18;
+    /// <summary>
+    /// 每几个小格一根大刻度。刻度总格数由量程推导（<c>千转数 × 本值</c>），**不写死** ——
+    /// 见 <see cref="DrawTicks"/>。
+    /// </summary>
     private const int TickMajorEvery = 2;
 
     /// <summary>表盘起始角：135°（左下），与原型 <c>A0 = Math.PI * 0.75</c> 一致。</summary>
@@ -700,16 +702,25 @@ internal sealed class TokyoNeonScene : IDisposable
     }
 
     /// <summary>
-    /// 刻度。原型 18 格、每 2 格 1 大格，最后一根（满量程）**按小刻度画**
+    /// 刻度。格数**跟量程走**（<c>千转数 × 2</c>）、每 2 格 1 大格，最后一根（满量程）**按小刻度画**
     /// （<c>minorLastTick</c>，2026-11-25 用户要求 —— 满量程那根在大刻度里过于跳）。
+    /// <para>
+    /// ⚠️ **不能写死 18**（2026-12-02 修）。原型 18 格 = 9 个数字 × 2，是配死量程 9000 的。
+    /// 数字改成跟量程走后，10000 量程有 11 个数字、间隔 10，而写死的 18 格只有 10 个大刻度、
+    /// 间隔 9 —— **大刻度与数字逐级错开**，表现为「刻度与数字有点歪」。
+    /// 与 <see cref="DriftChainScene"/> 同一个修法，与 <see cref="DrawNumbers"/> 的 <c>top</c> 同源。
+    /// </para>
     /// </summary>
     private void DrawTicks(ID2D1RenderTarget target, float spanRpm, float redlineRatio)
     {
-        for (int i = 0; i <= TickCount; i++)
+        int top = Math.Max(1, (int)Math.Round(spanRpm / 1000f));
+        int steps = top * TickMajorEvery;
+
+        for (int i = 0; i <= steps; i++)
         {
-            float fraction = (float)i / TickCount;
+            float fraction = (float)i / steps;
             float angleDeg = StartAngleDeg + (SweepDeg * fraction);
-            bool isLast = i == TickCount;
+            bool isLast = i == steps;
             bool isMajor = (i % TickMajorEvery == 0) && !isLast;
             float len = isMajor ? TickLenMajor : TickLenMinor;
             bool inRed = fraction >= redlineRatio;
@@ -726,13 +737,22 @@ internal sealed class TokyoNeonScene : IDisposable
     /// <summary>刻度数字 0~9，9 及以后用红（原型 <c>i &gt;= 9 ? "#ff2d95" : "#7df9ff"</c>）。</summary>
     private void DrawNumbers(ID2D1RenderTarget target, float spanRpm, float redlineRatio)
     {
-        for (int i = 0; i <= 9; i++)
+        // ⚠️ **数字个数必须跟量程走**（2026-12-02 修）。原实现写死 0..9，
+        // 10000 量程的车满刻度处标的是 9、按「×1000 r/min」读就成了 9000 ——
+        // 表底看着少 1000 转（用户实测反馈「东京霓虹表底 9000，其它表 10000」）。
+        // 指针一直是对的，错的只是那个数字。
+        int top = Math.Max(1, (int)Math.Round(spanRpm / 1000f));
+
+        for (int i = 0; i <= top; i++)
         {
-            float fraction = (float)i / 9f;
+            float fraction = (float)i / top;
             float angleDeg = StartAngleDeg + (SweepDeg * fraction);
             Vector2 pos = PointOn(NumR, angleDeg);
 
-            Color4 color = i >= 9 ? TickNumberRed : TickNumber;
+            // ⚠️ 红数字不能写死 `i >= 9`（2026-12-02 修）：那是按 9000 量程标定的，
+            // 量程变成 10000 后 9 不再是满刻度，而且本表红区是学习值、随车变化。
+            // 改成「数字所在比例 ≥ 红区起点就转红」，与刻度线同一口径。
+            Color4 color = fraction >= redlineRatio ? TickNumberRed : TickNumber;
             DrawCenteredText(
                 target, _tickNumFormat, i.ToString(CultureInfo.InvariantCulture),
                 pos.X, pos.Y, color);

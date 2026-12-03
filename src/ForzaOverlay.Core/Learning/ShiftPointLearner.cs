@@ -299,6 +299,38 @@ public sealed class ShiftPointLearner
 
         lock (_gate)
         {
+            // ⚠️ 换车判定必须**先于** BuildKey，且**不能**靠档案键 —— 档案键里含量程，
+            // 而量程又要靠这个判定来重置，互相依赖会死锁（2026-12-02 踩过）。
+            // 这里只用不含量程的车辆身份字段。
+            //
+            // ⚠️⚠️ **量程缓存的重置条件必须比档案键更严**（2026-12-02 修，见下）：
+            // 「换车身份」和「清量程」是**两件事**，不能用同一个键判断。
+            string carIdentity = BuildCarIdentity(packet);
+            if (!string.Equals(carIdentity, _activeCarIdentity, StringComparison.Ordinal))
+            {
+                _activeCarIdentity = carIdentity;
+            }
+
+            // 量程缓存只用「真正换了车/发动机」的字段判断，**不含 CarPerformanceIndex**。
+            //
+            // 为什么把 PI 排除掉：PI 是**调校**的产物，改齿比/减重/换轮胎都会让它变，
+            // 而 `EngineMaxRpm` 是车辆（发动机）的静态规格，**改调校根本不会改变它**。
+            // 原来两者共用 `BuildCarIdentity`，于是「中途换调校」被当成换车 →
+            // `_stableMaxRpm = 0` → 立刻采信当帧 `EngineMaxRpm`。而游戏在换挡/减速/进菜单的
+            // 过渡帧会吐出**偏小**的量程（实测同一辆车平时 9999.995、偶发 8999.x），
+            // 一帧抖动就把量程钉小，而 `cut` 不变 → `cut/max` 变大 → **红区突然变大**。
+            // 实测 car 1124：max 从 8000 掉到 7800，红区就从 80.3% 涨到 84.2%。
+            // 用户实测反馈「中间换了一次调教，跑到 10 档突然减速时红区变大」正是这条。
+            string rpmIdentity = BuildRpmIdentity(packet);
+            if (!string.Equals(rpmIdentity, _activeRpmIdentity, StringComparison.Ordinal))
+            {
+                _activeRpmIdentity = rpmIdentity;
+
+                // 换车 / 换发动机：量程缓存必须重置，否则会把上一辆车的
+                // 「只升不降」最大值套到新车上（新发动机量程更小时红区会算错）。
+                _stableMaxRpm = 0;
+            }
+
             string key = BuildKey(packet);
             if (!string.Equals(key, _activeKey, StringComparison.Ordinal))
             {
@@ -306,7 +338,7 @@ public sealed class ShiftPointLearner
                 _cutWindow.Clear();
             }
 
-            ShiftPointProfile profile = GetOrCreateProfile(key, packet.EngineMaxRpm);
+            ShiftPointProfile profile = GetOrCreateProfile(key, StableMaxRpm(packet));
 
             // 最高档位每帧记录（不受 WOT/断油采样条件限制），换挡提示用它判断是否最高档。
             // 只接受 1~10 的有效前进档：11 是换挡中、0/-1 是空档/倒挡。
@@ -413,7 +445,7 @@ public sealed class ShiftPointLearner
     /// </remarks>
     public double GetRedlineRatio(in ForzaDataPacket packet)
     {
-        double max = packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 8000;
+        double max = StableMaxRpm(packet);
         (double cut, bool learned) = GetCutRpmInfo(packet);
 
         if (!learned)
@@ -451,9 +483,56 @@ public sealed class ShiftPointLearner
     /// 这种值拿去当红区或当上界会把红区钉死在满表，必须先挡掉。
     /// </para>
     /// </summary>
+    /// <summary>
+    /// 稳定的「最大转速」（量程）取值：**记住最后一次有效值，只升不降**（2026-12-02 修）。
+    /// <para>
+    /// 游戏会在换挡 / 减速 / 进车库的过渡帧里吐出**偏小**的 `EngineMaxRpm`
+    /// （实测同一辆车平时 9999.995，偶发 8999.x）。原来各处直接读当前帧，
+    /// 于是红区公式的分母跟着变小 → 红区比例变大 → 表现为「减速时红区突然变大」。
+    /// </para>
+    /// <para>
+    /// 为什么是「只升不降」而不是取中位数：`EngineMaxRpm` 是**车辆的静态规格**，
+    /// 一辆车从进图到退出不会变小。真换车 / 换发动机时 `BuildKey` 会变（键里含量程、
+    /// PI、缸数等），档案自动切换，这个缓存跟着 <see cref="_stableMaxRpm"/> 重置即可。
+    /// </para>
+    /// <para>
+    /// 当前帧无效（≤1，菜单态）时沿用缓存；缓存也没有时用 8000 兜底。
+    /// </para>
+    /// </summary>
+    private double StableMaxRpm(in ForzaDataPacket packet)
+    {
+        double raw = packet.EngineMaxRpm;
+
+        lock (_gate)
+        {
+            if (raw > 1)
+            {
+                // 只升不降：挡住过渡帧的偏小值，换车时由档案切换重置。
+                if (raw > _stableMaxRpm)
+                {
+                    _stableMaxRpm = raw;
+                }
+
+                return _stableMaxRpm;
+            }
+
+            return _stableMaxRpm > 1 ? _stableMaxRpm : 8000;
+        }
+    }
+
+    /// <summary>
+    /// 记住的最大转速。初值 0 表示「还没见过有效值」。
+    /// <para>
+    /// 与 <c>HudScene._maxRpm</c> 是**两份独立的缓存**：那是渲染层的兜底，
+    /// 这里是 Core 层的，因为 learner 的公开 API 只收 <see cref="ForzaDataPacket"/>，
+    /// 拿不到界面层已经算好的有效值。
+    /// </para>
+    /// </summary>
+    private double _stableMaxRpm;
+
     private double ValidMaxWotRpm(in ForzaDataPacket packet)
     {
-        double max = packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 8000;
+        double max = StableMaxRpm(packet);
 
         lock (_gate)
         {
@@ -488,7 +567,7 @@ public sealed class ShiftPointLearner
     public (double Warn, double Best) GetShiftHintRatios(in ForzaDataPacket packet)
     {
         (double cut, _) = GetCutRpmInfo(packet);
-        double max = packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 8000;
+        double max = StableMaxRpm(packet);
         return (
             Math.Clamp(cut * WarnFactor / max, 0.30, 1.0),
             Math.Clamp(cut * ShiftFactor / max, 0.30, 1.0));
@@ -532,7 +611,7 @@ public sealed class ShiftPointLearner
     /// </remarks>
     private (double Rpm, bool Learned) GetCutRpmInfo(in ForzaDataPacket packet)
     {
-        double max = packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 8000;
+        double max = StableMaxRpm(packet);
         double saturation = max * CutSaturationRatio;
 
         lock (_gate)
@@ -649,7 +728,7 @@ public sealed class ShiftPointLearner
     /// <summary>断油点与最大转速；用于换挡提示灯组计算。</summary>
     public (double CutRpm, double MaxRpm, bool Learned) GetCutInfo(in ForzaDataPacket packet)
     {
-        double max = packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 8000;
+        double max = StableMaxRpm(packet);
         (double cut, bool learned) = GetCutRpmInfo(packet);
         return (cut, max, learned);
     }
@@ -675,6 +754,8 @@ public sealed class ShiftPointLearner
     {
         if (!_profiles.TryGetValue(key, out ShiftPointProfile? profile))
         {
+            // ⚠️ 传进来的必须是**稳定化后**的量程（调用方已传 `StableMaxRpm`），
+            // 不能是当帧 `packet.EngineMaxRpm` —— 过渡帧的偏小值会被永久写进档案。
             profile = new ShiftPointProfile { EngineMaxRpm = engineMaxRpm };
             _profiles[key] = profile;
         }
@@ -685,7 +766,7 @@ public sealed class ShiftPointLearner
     private void ObserveCut(in ForzaDataPacket packet, long tickMs, ShiftPointProfile profile)
     {
         bool wot = packet.ThrottleNormalized >= WotThreshold && packet.BrakeNormalized <= 0.05;
-        double maxRpm = packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 8000;
+        double maxRpm = StableMaxRpm(packet);
         double rpm = packet.CurrentEngineRpm;
 
         // 降档立刻清窗：高速降档刹车的瞬间，转速会被档位拖到限速器，
@@ -1001,6 +1082,53 @@ public sealed class ShiftPointLearner
     }
 
     /// <summary>
+    /// 车辆身份（**不含量程**），用于「是否换车了」的判断。
+    /// <para>
+    /// ⚠️ 为什么不能用 <see cref="BuildKey"/> 兼任：档案键里含 `EngineMaxRpm`，
+    /// 而量程缓存的重置又依赖这个判定 —— 两者互相依赖会形成死锁
+    /// （键跟着缓存变、缓存等着键变，换车后永远重置不掉）。
+    /// 这里只用不含量程的静态字段，把两件事拆开。
+    /// </para>
+    /// <para>
+    /// ⚠️ **本方法含 `CarPerformanceIndex`，不能拿来决定要不要清量程缓存** ——
+    /// 改调校会让 PI 变化，但 `EngineMaxRpm` 不会变。清量程请用
+    /// <see cref="BuildRpmIdentity"/>。
+    /// </para>
+    /// </summary>
+    private static string BuildCarIdentity(in ForzaDataPacket packet)
+    {
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{packet.CarOrdinal}|{packet.CarClass}|{packet.CarPerformanceIndex}|{packet.DrivetrainType}|{packet.NumCylinders}");
+    }
+
+    /// <summary>上一次的车辆身份，用于检测换车。</summary>
+    private string? _activeCarIdentity;
+
+    /// <summary>
+    /// **量程缓存**的重置判据（2026-12-02 新增）。
+    /// <para>
+    /// 只含「决定了发动机最大转速」的字段：车辆序号 + 缸数。
+    /// **刻意不含 `CarPerformanceIndex`（PI）**：PI 是调校的产物，
+    /// 改齿比 / 减重 / 换轮胎都会让它变，但 `EngineMaxRpm` 是发动机的静态规格，
+    /// 改调校不会改变它。把 PI 混进来会把「换调校」误判成「换发动机」，
+    /// 导致量程缓存被清空并重新采信过渡帧的偏小值 —— 红区随之突然变大。
+    /// </para>
+    /// <para>
+    /// 也不含 `CarClass`：它跟 PI 是同源的档位划分，会随调校一起变。
+    /// </para>
+    /// </summary>
+    private static string BuildRpmIdentity(in ForzaDataPacket packet)
+    {
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{packet.CarOrdinal}|{packet.NumCylinders}");
+    }
+
+    /// <summary>上一次的「量程身份」，用于决定要不要重置量程缓存。</summary>
+    private string? _activeRpmIdentity;
+
+    /// <summary>
     /// 车辆档案键。**不含 `EngineIdleRpm`**（2026-11-28 修）。
     /// <para>
     /// 怠速是**会漂移的实时读数**，不是车辆身份：冷车启动 / 进出菜单 / 换车瞬间会读到
@@ -1010,14 +1138,30 @@ public sealed class ShiftPointLearner
     /// </para>
     /// <para>
     /// 其它字段都是静态属性：`CarOrdinal` 是车辆 ID，`CarClass` / `CarPerformanceIndex` /
-    /// `DrivetrainType` / `NumCylinders` 是车型属性，`EngineMaxRpm` 取整后稳定（8999.995 → 9000）。
+    /// `DrivetrainType` / `NumCylinders` 是车型属性。
+    /// </para>
+    /// <para>
+    /// ⚠️ **`EngineMaxRpm` 用稳定化后的值，不用当前帧**（2026-12-02 修，这是第二个坑）。
+    /// 光把它 `Math.Round` 不够：游戏过渡帧吐出的 8999 量化到千是 **9000**，
+    /// 与正常帧的 10000 **仍是两个键**，照样切空档案 → 红区回退 0.90。
+    /// 必须走 <see cref="StableMaxRpm"/>（只升不降的缓存），抖动帧才会与正常帧落到同一个键。
+    /// </para>
+    /// <para>
+    /// 换发动机仍能区分：`StableMaxRpm` 在 <see cref="Update"/> 检测到档案键变化时会重置，
+    /// 届时新车的新量程会被重新接受，`Math.Round(x/1000)*1000` 再把它归整到千。
     /// </para>
     /// </summary>
-    private static string BuildKey(in ForzaDataPacket packet)
+    private string BuildKey(in ForzaDataPacket packet)
     {
+        // 用稳定化的量程（只升不降的缓存），挡住过渡帧的偏小值 —— 这是抖动的根因。
+        double stableRpm = StableMaxRpm(packet);
+
+        // 再量化到千：真换发动机时（9000 ↔ 10000）仍能区分，同时容掉 ±500 的测量噪声。
+        double roundedRpm = Math.Round(stableRpm / 1000.0) * 1000.0;
+
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{packet.CarOrdinal}|{packet.CarClass}|{packet.CarPerformanceIndex}|{Math.Round(packet.EngineMaxRpm)}|{packet.DrivetrainType}|{packet.NumCylinders}");
+            $"{packet.CarOrdinal}|{packet.CarClass}|{packet.CarPerformanceIndex}|{roundedRpm}|{packet.DrivetrainType}|{packet.NumCylinders}");
     }
 
     private void Load()

@@ -57,6 +57,10 @@ internal static class LearnerTests
         Harness.Case("BuildKey：不含 EngineIdleRpm，怠速漂移不分裂档案", BuildKeyIgnoresIdleRpm);
         Harness.Case("EngineMaxRpm=0：GetCutInfo 兜底 8000", CutInfoFallbackMaxRpm);
 
+        Harness.Case("量程抖动：EngineMaxRpm 偶发变小，红区不得跟着变大", RedlineStableUnderMaxRpmJitter);
+        Harness.Case("换车：CarOrdinal 变了要重置量程缓存", MaxRpmResetsOnCarChange);
+        Harness.Case("换调校：PI 变了不得重置量程缓存（红区不能变大）", MaxRpmSurvivesTuneChange);
+
         Harness.Case("【闸门】低档车速爬升 +2.6 km/h 仍能学到断油", LowGearSpeedRiseStillLearns);
         Harness.Case("【闸门】低档车速爬升 8 km/h 超出放宽上限被拒", LowGearTooFastSpeedRiseRejected);
         Harness.Case("【闸门】高档车速爬升 +4 km/h 被判为高转巡航", HighGearSpeedRiseRejected);
@@ -208,9 +212,180 @@ internal static class LearnerTests
         }
     }
 
-    private static void MedianShiftEvenCount()
+    /// <summary>
+    /// 量程抖动：游戏在换挡 / 减速过渡帧吐出偏小的 <c>EngineMaxRpm</c>（9999.995 → 8999.x），
+    /// 红区**不得**跟着变大。
+    /// <para>
+    /// 这是 2026-12-02 用户实机报的「减速时红区突然变大」的根因回归用例。
+    /// 旧实现有两个洞：
+    /// ① <c>GetRedlineRatio</c> 直接用当前帧 <c>EngineMaxRpm</c> 当分母，比分母变小 → 比例变大；
+    /// ② <c>BuildKey</c> 里的 <c>Math.Round(EngineMaxRpm)</c> 让键从 <c>|10000|</c> 变成
+    ///    <c>|8999|</c>，查不到档案 → 回退 <see cref="ShiftPointLearner.AutoRedlineRatio"/> = 0.90。
+    /// </para>
+    /// <para>
+    /// 断言口径：正常帧学到 8450 升挡中位（红区 8450/10000 = 0.845），
+    /// 抖到 8999 后红区仍须是 0.845，**不能**跳到 0.90。
+    /// </para>
+    /// </summary>
+    private static void RedlineStableUnderMaxRpmJitter()
     {
-        // 2 条样本时 Median 必须取中间两个的平均（7200）。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+
+            // 一辆 10000 量程的车，反复在 8450 附近升挡（模拟自动挡）。
+            for (byte gear = 4; gear <= 7; gear++)
+            {
+                FeedGearRamp(learner, ref tick, maxRpm: 10000f, gear: gear, fromRpm: 7000f, toRpm: 8450f, frames: 8);
+                FeedFrame(learner, ref tick, maxRpm: 10000f, gear: (byte)(gear + 1), rpm: 8200f);
+            }
+
+            ForzaDataPacket healthy = MakePacket(maxRpm: 10000f, gear: 8);
+            double healthyRatio = learner.GetRedlineRatio(healthy);
+            Harness.Equal("健康帧红区 = 8450/10000", healthyRatio, 0.845, 0.01);
+
+            // 过渡帧：量程掉到 8999.x（用户实测的抖动值），其余不变。
+            FeedFrame(learner, ref tick, maxRpm: 8999f, gear: 8, rpm: 8300f);
+            ForzaDataPacket jitter = MakePacket(maxRpm: 8999f, gear: 8);
+            double jitterRatio = learner.GetRedlineRatio(jitter);
+
+            // 核心断言：抖一帧之后红区不能变大（变大就是用户看到的现象）。
+            Harness.True(
+                $"抖动帧红区({jitterRatio:F3}) 不应大于健康帧({healthyRatio:F3})",
+                jitterRatio <= healthyRatio + 1e-6);
+
+            // 也不能掉进「查不到档案 → 回退 0.90」那个坑。
+            Harness.True(
+                $"抖动帧不应回退到 AutoRedlineRatio({ShiftPointLearner.AutoRedlineRatio})",
+                Math.Abs(jitterRatio - ShiftPointLearner.AutoRedlineRatio) > 1e-6);
+        }
+        finally
+        {
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    /// 换车（CarOrdinal 变）要重置「只升不降」的量程缓存，
+    /// 否则大车换小车会把旧车的量程套到新车、红区算错。
+    /// </summary>
+    private static void MaxRpmResetsOnCarChange()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+
+            // 先喂一台 10000 量程的车（carOrdinal=100），让它把缓存顶到 10000。
+            ForzaDataPacket carA = MakePacket(maxRpm: 10000f, gear: 4, rpm: 9000f, carOrdinal: 100);
+            learner.Update(in carA, tick);
+
+            // 换到另一台 8000 量程的车（carOrdinal=200）。
+            ForzaDataPacket newCar = MakePacket(maxRpm: 8000f, gear: 4, rpm: 6000f, carOrdinal: 200);
+            learner.Update(in newCar, tick += 16);
+
+            // 换车后 GetCutInfo 的 maxRpm 必须回到新车的 8000，而不是旧车的 10000。
+            (double _, double maxRpm, bool _) = learner.GetCutInfo(newCar);
+            Harness.Equal("换车后量程应取新车的 8000", maxRpm, 8000, 1.0);
+        }
+        finally
+        {
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    /// **换调校**（只改 PI，车和发动机没变）**不得**重置量程缓存。
+    /// <para>
+    /// 2026-12-02 用户实机报「中间换了一次调教，跑到 10 档突然减速时红区变大了」。
+    /// 根因：<c>BuildCarIdentity</c> 里含 `CarPerformanceIndex`，改调校会让 PI 变化，
+    /// 被当成「换车」→ `_stableMaxRpm = 0` → 立刻采信当帧 `EngineMaxRpm`。
+    /// 而游戏在换挡/减速过渡帧会吐偏小量程，一帧就把量程钉小，
+    /// `cut` 不变而 `max` 变小 → `cut/max` 变大 → 红区变大。
+    /// </para>
+    /// <para>
+    /// 修法：量程重置改用 <c>BuildRpmIdentity</c>（只含 CarOrdinal + 缸数，不含 PI）。
+    /// </para>
+    /// <para>
+    /// 断言口径：一台 8000 量程车学到断油后，把 PI 从 412 改到 500 并喂一帧
+    /// 偏小的 7800 量程，红区必须**保持原值不变**（旧实现会从 80.3% 跳到 84.2%）。
+    /// </para>
+    /// </summary>
+    private static void MaxRpmSurvivesTuneChange()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            // ⚠️ 本用例**只测缺陷 1（量程重置误判）**，必须把缺陷 3（PI 换档案）隔离掉，
+            //    否则两者纠缠、断言会测到档案切换而不是量程重置。
+            //    做法：PI **保持不变**，只让 `EngineMaxRpm` 出现过渡帧抖动 ——
+            //    这正是真实的触发条件：换调校那帧 PI 变了，但量程本身没变，
+            //    而游戏同时吐了一帧偏小的 `EngineMaxRpm`。
+            //
+            // 先用可验证的参数学到断油：锯齿峰 7640 → 断油 7600。
+            // 7600/8000 = 0.95 > 0.88 → 窄系数 1.7 → 红区 = 8000−400×1.7 = 7320 → 0.9150。
+            long tick = 1000;
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 7640, lowRpm: 7520,
+                frames: 60, carOrdinal: 1124, carPerformanceIndex: 500);
+            long t2 = tick;
+
+            ForzaDataPacket before = MakePacket(
+                maxRpm: 8000f, gear: 4, rpm: 7000f, carOrdinal: 1124, carPerformanceIndex: 500);
+            Harness.True("用例前提：必须已学到断油", learner.HasLearnedCut(before));
+
+            double baseline = learner.GetRedlineRatio(before);
+            Harness.Equal("基准红区 = (8000-(8000-7600)×1.7)/8000", baseline, 0.9150, 0.01);
+
+            // **核心回归**：PI 变化的那一帧，`EngineMaxRpm` 同时是偏小值 7800。
+            //
+            // 这是真实故障的**同一帧**：换调校瞬间，游戏既刷新了 PI，又处于
+            // 过渡帧（量程读数偏小）。旧实现两件事撞在一起 ——
+            // identity 因 PI 变化而变 → `_stableMaxRpm = 0` → 同一帧立刻
+            // 把偏小的 7800 当成真值吃进去 → 量程被永久钉小。
+            //
+            // ⚠️ 变异验证踩过的坑：如果「identity 变化帧」和「偏小量程帧」分成两帧喂，
+            //    缓存会在中间那帧用正常 8000 重建，bug 就复现不出来，用例会假通过。
+            //    **必须让两件事落在同一帧。**
+            ForzaDataPacket tuneJitter = MakePacket(
+                maxRpm: 7800f, gear: 4, rpm: 7000f, carOrdinal: 1124, carPerformanceIndex: 412);
+            learner.Update(in tuneJitter, t2);
+
+            // 过渡帧喂完后，量程缓存必须仍是 8000（PI 在 412 与 500 之间来回不算换车）。
+            // ⚠️ 这里**必须直接查 GetRedlineRatio 用到的 max**，不能先调一个带 8000 的
+            //    GetCutInfo —— `StableMaxRpm` 是「只升不降」的**写操作**，
+            //    传一个 8000 的 packet 进去会把 7800 悄悄修回 8000，从而掩盖 bug。
+            //    这是变异验证时踩到的第三个坑。
+            ForzaDataPacket postProbe = MakePacket(
+                maxRpm: 7800f, gear: 4, rpm: 7000f, carOrdinal: 1124, carPerformanceIndex: 500);
+            {
+                (double _, double mPost, bool _) = learner.GetCutInfo(postProbe);
+                Harness.Equal("过渡帧后量程仍应是 8000（不得被 7800 钉小）", mPost, 8000, 1.0);
+            }
+
+            // 断言用的是**新档案**（PI=500）—— 它的断油数据是 60 帧锯齿学出来的，
+            // 若量程被 7800 污染，红区 = (7800-(7800-7600)×1.7)/7800 ≈ 0.9564，
+            // 正确值仍是 0.9150。
+            ForzaDataPacket afterProbe = MakePacket(
+                maxRpm: 7800f, gear: 4, rpm: 7000f, carOrdinal: 1124, carPerformanceIndex: 500);
+            double afterJitter = learner.GetRedlineRatio(afterProbe);
+            Harness.Equal("PI 变化帧的偏小量程不得把量程钉小", afterJitter, baseline, 0.005);
+
+            // 换车必须仍能重置（别把这层功能改坏）。
+            ForzaDataPacket otherCar = MakePacket(
+                maxRpm: 10000f, gear: 4, rpm: 9000f, carOrdinal: 9999, carPerformanceIndex: 500);
+            learner.Update(in otherCar, t2 += 16);
+            (double _, double otherMax, bool _) = learner.GetCutInfo(otherCar);
+            Harness.Equal("真换车后量程仍应重置到新车的 10000", otherMax, 10000, 1.0);
+        }
+        finally
+        {
+            Cleanup(dir);
+        }
+    }
+
+    private static void MedianShiftEvenCount()
+    {        // 2 条样本时 Median 必须取中间两个的平均（7200）。
         // 旧实现写的是 values[values.Length / 2]，偶数条会取到 7400 —— 这里就是那道闸。
         ShiftPointLearner learner = NewLearner(out string dir);
         try
@@ -531,9 +706,12 @@ internal static class LearnerTests
         byte gear,
         float rpm,
         float idleRpm = 800f,
-        float speedKmh = 180f)
+        float speedKmh = 180f,
+        int carOrdinal = 100,
+        int carPerformanceIndex = 900)
     {
-        ForzaDataPacket packet = MakePacket(maxRpm, gear, rpm, idleRpm, speedKmh);
+        ForzaDataPacket packet = MakePacket(
+            maxRpm, gear, rpm, idleRpm, speedKmh, carOrdinal, carPerformanceIndex: carPerformanceIndex);
         learner.Update(in packet, tick);
         tick += 30;
     }
@@ -583,12 +761,15 @@ internal static class LearnerTests
         byte gear,
         int highRpm,
         int lowRpm,
-        int frames)
+        int frames,
+        int carOrdinal = 100,
+        int carPerformanceIndex = 900)
     {
         for (int i = 0; i < frames; i++)
         {
             int rpm = i % 2 == 0 ? highRpm : lowRpm;
-            FeedFrame(learner, ref tick, maxRpm, gear, rpm);
+            FeedFrame(learner, ref tick, maxRpm, gear, rpm,
+                carOrdinal: carOrdinal, carPerformanceIndex: carPerformanceIndex);
         }
     }
 
@@ -601,7 +782,8 @@ internal static class LearnerTests
         int carOrdinal = 100,
         byte accel = 255,
         float slip = 0f,
-        sbyte steer = 0)
+        sbyte steer = 0,
+        int carPerformanceIndex = 900)
     {
         return new ForzaDataPacket
         {
@@ -611,7 +793,7 @@ internal static class LearnerTests
             CurrentEngineRpm = rpm,
             CarOrdinal = carOrdinal,
             CarClass = 3,
-            CarPerformanceIndex = 900,
+            CarPerformanceIndex = carPerformanceIndex,
             DrivetrainType = 1,
             NumCylinders = 6,
 

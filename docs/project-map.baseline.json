@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "ForzaOverlay",
-  "snapshotAt": "2026-11-30T21:49:29+08:00",
+  "snapshotAt": "2026-12-02T21:08:38+08:00",
   "trackedRoots": [
     "src/",
     "app-dist-template/",
@@ -16,7 +16,7 @@
     "*.log",
     "docs/"
   ],
-  "fileCount": 172,
+  "fileCount": 221,
   "files": [
     {
       "path": ".gitattributes",
@@ -32,15 +32,15 @@
     },
     {
       "path": "AGENTS.md",
-      "lines": 332,
-      "bytes": 27407,
-      "sha256": "7975517aee925781fb66f0b01f221c947a0d08056f11698319ab00ffa3444ce6"
+      "lines": 84,
+      "bytes": 5795,
+      "sha256": "1e2e3c59404042dcd2345afb0bfe4c759d91cd36097c176ec2f36ec813982a1d"
     },
     {
       "path": "app-dist-template/config/\u914d\u7f6e\u6587\u4ef6\u8bf4\u660e.txt",
-      "lines": 45,
-      "bytes": 2302,
-      "sha256": "1fc67fd55efb3f976ca976832afdc18520745f557aefd5d50a89bcb7746af3bf"
+      "lines": 47,
+      "bytes": 2507,
+      "sha256": "e83f3f100dc6394b25f4ad7e223e8a0358b49857dc8a880559846fb7c90de9ed"
     },
     {
       "path": "app-dist-template/docs/\u5e38\u89c1\u95ee\u9898.txt",
@@ -50,9 +50,9 @@
     },
     {
       "path": "app-dist-template/docs/\u4f7f\u7528\u8bf4\u660e.txt",
-      "lines": 67,
-      "bytes": 2813,
-      "sha256": "9ae6e515519b97d8f8fc638e52210129e2f72cfbe505abc1cc48d13b2d0e5470"
+      "lines": 69,
+      "bytes": 3016,
+      "sha256": "12b64e015a85091b8a374aecf0f179f9760d7bb0aebb5e095563b46ec2bf1dba"
     },
     {
       "path": "app-dist-template/tools/\u6a21\u62df\u53d1\u9001\u9065\u6d4b\u6570\u636e.ps1",
@@ -92,9 +92,9 @@
     },
     {
       "path": "README.md",
-      "lines": 137,
-      "bytes": 7693,
-      "sha256": "6b34afc79f26ae71b041463971877dc9897b8265c1db95b190d893e0d1887a50"
+      "lines": 139,
+      "bytes": 7878,
+      "sha256": "faa6bd0c9303609d0429df7d9602d84b612cc227f272744127079cfec4ed30c1"
     },
     {
       "path": "src/ForzaOverlay.App/app.manifest",
@@ -212,9 +212,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/HudScene.cs",
-      "lines": 1024,
-      "bytes": 42078,
-      "sha256": "0912092d9ce01e486b5e78c77b1c8e0ecfc76e7a4cb51c7ba856226cf9d1798e"
+      "lines": 1111,
+      "bytes": 45780,
+      "sha256": "ba5453e96eb502baab253a56708ae81fa6a456d67c6babc9360b445213e1e0c0"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/HudShared.cs",
@@ -235,6 +235,12 @@
       "sha256": "358c80a5b4405a3753fc64c0ff79c2b18e45f77dc8c47094a445058996d69356"
     },
     {
+      "path": "src/ForzaOverlay.App/Rendering/RallyKingScene.cs",
+      "lines": 1031,
+      "bytes": 45343,
+      "sha256": "802dba9619754b82fa91e5ec6268a367e5ce94d148f09e9fc11de17f30948a56"
+    },
+    {
       "path": "src/ForzaOverlay.App/Rendering/RingScene.cs",
       "lines": 827,
       "bytes": 33288,
@@ -245,6 +251,18 @@
       "lines": 420,
       "bytes": 15819,
       "sha256": "6b2a45b4c457591a9ccf6a99b8066d80498fa1b98dc1d77e9b606db2ff1fda5f"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/TokyoNeonScene.cs",
+      "lines": 1055,
+      "bytes": 44965,
+      "sha256": "e881bd118d99237e5e24afe35ce5af7a4135c1b841efe6054b3556e7012032c1"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/TougeJdmScene.cs",
+      "lines": 1087,
+      "bytes": 46017,
+      "sha256": "322bb3f605f813c6e390ac35e5cf9cb300e1ebbc746d453743b2e8c74d4d7073"
     },
     {
       "path": "src/ForzaOverlay.App/Services/AppServices.cs",
@@ -332,9 +350,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Ui/HudModuleCatalog.cs",
-      "lines": 150,
-      "bytes": 6615,
-      "sha256": "3cbc2e351b1fcf7b59d236231779e81864998cfd7a9750ad66c827f76380ecc8"
+      "lines": 183,
+      "bytes": 8280,
+      "sha256": "bd20197f23f0fbc0f1be9ee2de9f0aba87d72cfe281814e148a9b7aa0b1822dc"
     },
     {
       "path": "src/ForzaOverlay.App/Ui/RpmColorScale.cs",
@@ -350,9 +368,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Ui/SettingsWindow.xaml.cs",
-      "lines": 1266,
-      "bytes": 39699,
-      "sha256": "a3670975878564621bb4ccb09331de2a8341c761da3f74b27b4fc2e81be686ca"
+      "lines": 1272,
+      "bytes": 40025,
+      "sha256": "300893f8ef00dcc0de7ea61b57ad5ad50b6ccbbcda752a9a9d5cb3a74d1e7954"
     },
     {
       "path": "src/ForzaOverlay.App/Ui/UpdateWindow.xaml",
@@ -380,21 +398,21 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudInstrumentStyle.cs",
-      "lines": 21,
-      "bytes": 667,
-      "sha256": "f8b5d726ed8cd05e970cbea836000a48c8c3404994f905261f96570dbc88cdc8"
+      "lines": 36,
+      "bytes": 1279,
+      "sha256": "6092143400caf3be08c8069b73f70ce21899e393b7dd6e9160f079eb43106fc0"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudLayoutDefaults.cs",
-      "lines": 140,
-      "bytes": 5612,
-      "sha256": "65f5e3b0bd31779774cfd068e4c0ff5094b48581186b1639e3936d603a2cd30b"
+      "lines": 201,
+      "bytes": 8594,
+      "sha256": "73da5f1e0c66c1bd75637ca2033057079b3bdd1d22d74e63c494c57b210bba5a"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudLayoutProfile.cs",
-      "lines": 26,
-      "bytes": 1118,
-      "sha256": "11a22b2149355e1d1ee57a5d5c3d890a129122e6af9e29403df708b3f3d9967b"
+      "lines": 34,
+      "bytes": 1548,
+      "sha256": "8add43176f10c91b422a781214b593f40c8b55d884c9286837ad9fe44697a27c"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudModuleLayout.cs",
@@ -404,15 +422,15 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudShiftHintStyle.cs",
-      "lines": 9,
-      "bytes": 212,
-      "sha256": "f91e08041287667a2355e319cd9b74f7fcff7ca806905f5b0dd0e63697c74523"
+      "lines": 22,
+      "bytes": 934,
+      "sha256": "22f17bc79acdb168a9169ff038ba1bfa59e85c8a03af69327fb51a1bbfdcb1bd"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/SettingsStore.cs",
-      "lines": 68,
-      "bytes": 1696,
-      "sha256": "c3e62da33a2c0ea52d97122bfd1830d7c5402c0057d3f85b3caadc11ef4b7392"
+      "lines": 108,
+      "bytes": 3926,
+      "sha256": "f2b460e33cb05eb2fdf4ad0dc56a3398f8c4c9d4f0ad9ed9a138d7cead466158"
     },
     {
       "path": "src/ForzaOverlay.Core/Diagnostics/Diagnostics.cs",
@@ -434,9 +452,9 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Learning/ShiftPointLearner.cs",
-      "lines": 1047,
-      "bytes": 46177,
-      "sha256": "4128221ce0bd3d7e43fe056598ec0e2a69845015869928437206c997d4eb9478"
+      "lines": 1167,
+      "bytes": 52586,
+      "sha256": "3f4aab620f6e79bb1bb0e13d5c4c4b9dc55bab9c517f217fea59c4dd4fef0f42"
     },
     {
       "path": "src/ForzaOverlay.Core/Monitoring/ForzaGameKind.cs",
@@ -517,6 +535,12 @@
       "sha256": "f9d66958b2b66af21c4698354a6291915d560eae48cea4310ce4c342618b3ff3"
     },
     {
+      "path": "tools/design_extract.py",
+      "lines": 182,
+      "bytes": 6849,
+      "sha256": "139858017702d4a7a5201425caa7e1837fe5be161bda5d0b7f1049dc7764cead"
+    },
+    {
       "path": "tools/diff.py",
       "lines": 117,
       "bytes": 4255,
@@ -535,22 +559,70 @@
       "sha256": "e9103e2315931303ee7c8ca707fff6931bec18f0bd42ab7630202fb27d94f4d4"
     },
     {
+      "path": "tools/judge.py",
+      "lines": 496,
+      "bytes": 19393,
+      "sha256": "c838a2f28e633db5852528982689b80f51be7ddf5214316bbfab5a6538ab8eb5"
+    },
+    {
+      "path": "tools/layout_solve.py",
+      "lines": 303,
+      "bytes": 12722,
+      "sha256": "cf2cc7fa50aa66ca8bdcaf66e43815111daef73d41dfd95cfdcb591f6a5627fc"
+    },
+    {
       "path": "tools/measure.py",
       "lines": 405,
       "bytes": 15565,
       "sha256": "e7cecf508514ed92be6ee07b4a3ea6015bfc22be7372e8a0908fa7d10d9ed5c3"
     },
     {
+      "path": "tools/neon_probe.py",
+      "lines": 132,
+      "bytes": 4552,
+      "sha256": "98b816e3f5d266e22f1ebbcb5bed20257247ece0e2e40ed0aba4bff5a0593504"
+    },
+    {
       "path": "tools/README.md",
-      "lines": 415,
-      "bytes": 17535,
-      "sha256": "37777d0e581cd320bee5ddd256f7d3058bfd4a4038061b74350185304b2f6ab9"
+      "lines": 667,
+      "bytes": 30551,
+      "sha256": "55e311cbee706bbfa483bb940ef20598ccb7f2f066c2d233d10c58c53159a7c6"
     },
     {
       "path": "tools/render.py",
       "lines": 124,
       "bytes": 5007,
       "sha256": "f0f83df0d40ab515f63756299baa527f71869ce02f3971da9e36f6d5e3385bb7"
+    },
+    {
+      "path": "tools/selftest/ConfigCompatTests.cs",
+      "lines": 369,
+      "bytes": 19019,
+      "sha256": "3264791ab08de6cce5ba1d8565c6550584682e5a741c34629092c1645e1f2016"
+    },
+    {
+      "path": "tools/selftest/Harness.cs",
+      "lines": 80,
+      "bytes": 2480,
+      "sha256": "8351fe7a02a65f7b598ca9f8bc083e0d40b78e9b92b0e8f916bc1da873873342"
+    },
+    {
+      "path": "tools/selftest/LearnerTests.cs",
+      "lines": 1438,
+      "bytes": 62322,
+      "sha256": "ae420f15f9586c2568cf28124747efe66b4bc965de91bf266b446a7f58ccbc68"
+    },
+    {
+      "path": "tools/selftest/Program.cs",
+      "lines": 71,
+      "bytes": 2714,
+      "sha256": "bd059d3b55e0a69a9c49c0a04c9ddbf71e53c6e8ba2627c4cb015ab68572f7ab"
+    },
+    {
+      "path": "tools/selftest/Selftest.csproj",
+      "lines": 28,
+      "bytes": 1307,
+      "sha256": "637c1656740ae68664f642c92431e8c02c8aca3cb359a61a1e1c2b30b1fd8060"
     },
     {
       "path": "tools/snapshot/PngWriter.cs",
@@ -560,9 +632,9 @@
     },
     {
       "path": "tools/snapshot/Program.cs",
-      "lines": 389,
-      "bytes": 13786,
-      "sha256": "f10459311e53e389d9d2966385a52154a1450ac40954a79c903e69ecf844856b"
+      "lines": 445,
+      "bytes": 15621,
+      "sha256": "c81543917fce63c97dc0b0b177e407164a7e9b44537add5d6b6bac81a638b07c"
     },
     {
       "path": "tools/snapshot/Snapshot.csproj",
@@ -572,9 +644,9 @@
     },
     {
       "path": "tools/snapshot/SnapshotOptions.cs",
-      "lines": 316,
-      "bytes": 11889,
-      "sha256": "6e116d2e9a2468dc6d5b4e7e9585e9f9fa4101b33521c7ed98b59827e7f11381"
+      "lines": 325,
+      "bytes": 12589,
+      "sha256": "fb17a6fcce38f9976f4f65cdbe07e506957e8e1b94de97516051a5490621bad4"
     },
     {
       "path": "tools/trace.py",
@@ -585,62 +657,68 @@
     {
       "path": "tools/verify/baseline/altezza/altezza-cruise.png",
       "lines": 0,
-      "bytes": 101367,
-      "sha256": "2847b65b79a4c344c69a9f642b0edda7a5cd23899ea3c8f6caea72542a650d91"
+      "bytes": 101380,
+      "sha256": "99dd833b834ef29dd2679d85df6246198b2bcb0292540c37841524a15a9dc6e7"
     },
     {
       "path": "tools/verify/baseline/altezza/altezza-full-rpm.png",
       "lines": 0,
-      "bytes": 100842,
-      "sha256": "e1e3d380535f81d0c86bb133681686d0852d6a6b6c71ef8f9de8a6c21f89b44e"
+      "bytes": 100853,
+      "sha256": "9b8afdf990b46945400a7dd48417152f2f026917e4be1e0ef8273905d09e1edf"
     },
     {
       "path": "tools/verify/baseline/altezza/altezza-gear-11.png",
       "lines": 0,
-      "bytes": 100442,
-      "sha256": "67f98eaae397bb4a75bd359eb2b68f7b8c45bb7b7b990d347a7eaf63c8985972"
+      "bytes": 100736,
+      "sha256": "72a4e96f522ea093156e2d29eea0206050a7f3aa071c61b8780b7632b867e27b"
     },
     {
       "path": "tools/verify/baseline/altezza/altezza-hot-tires.png",
       "lines": 0,
-      "bytes": 101482,
-      "sha256": "2c108c74b8b2173b15c32193d53f80f6f336847aae9d00e25290c6a701bb11ad"
+      "bytes": 101647,
+      "sha256": "0221768553d83d50932e01c085c81759eca0e3ad5cf3f4f7f69ba24bc270ff37"
+    },
+    {
+      "path": "tools/verify/baseline/altezza/altezza-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 102127,
+      "sha256": "eb9ca0c51841e101c244c936bc924582c78dcdefa424ae993a1d83cb3f83ee0b"
     },
     {
       "path": "tools/verify/baseline/altezza/altezza-reverse.png",
       "lines": 0,
-      "bytes": 101233,
-      "sha256": "c5eae978a44fbbbadc81dcfd1ebef3e8ddc55262813b6e0122a0ca919101290a"
+      "bytes": 101214,
+      "sha256": "0779ca0c240c07390c571ae0a5d2b664bb64b749abad73918a44a2bd252c2129"
     },
     {
       "path": "tools/verify/baseline/altezza/altezza-three-gauges.png",
       "lines": 0,
-      "bytes": 101368,
-      "sha256": "455fc3c91f86557cdd81ab0617a726068a426facd456f1d2e57a04eb1ea5cc2d"
+      "bytes": 101469,
+      "sha256": "ab38f7d54e492bb0b090ce380fdd75d0a8ac4a1b057aaeda95010e63bfa1da11"
     },
     {
       "path": "tools/verify/baseline/altezza/altezza-vacuum.png",
       "lines": 0,
-      "bytes": 101436,
-      "sha256": "7b060624a68e2ab15c1cbea4d065a2de3a70a658a053cebf804625c36d4fe0aa"
+      "bytes": 101539,
+      "sha256": "dbc9f3ab8870dc2143a298036f50f1a1aa40cdfb8c28e90e082566a46b6bf11b"
     },
     {
       "path": "tools/verify/baseline/altezza/altezza-zero.png",
       "lines": 0,
-      "bytes": 100755,
-      "sha256": "1e4684ed5e1373cb04d9562f8a417b50cd1093d9e49d820188d550b8328f96e6"
+      "bytes": 100836,
+      "sha256": "53d5c213b15600a5b0c2d2be38dc119b3ef8f57a9411a549ac322ecbc7e24eb2"
     },
     {
       "path": "tools/verify/baseline/classic/classic-classic-rows.png",
       "lines": 0,
-      "bytes": 22568,
-      "sha256": "0171109336a4e508013297e0823128d0b336890546838ffe207d11cce77a3317"
+      "bytes": 22569,
+      "sha256": "be57eb77778e1560281976bd03c8594a0421a334f769802cdcd38463d8abf4e3"
     },
     {
       "path": "tools/verify/baseline/classic/classic-cruise.png",
       "lines": 0,
-      "bytes": 22256,
-      "sha256": "0336b566ff60a987c9fd3e887a8beb55e81b983586f09617f89df1b81e00beae"
+      "bytes": 22260,
+      "sha256": "874b4fa9eb36edf1edcbdbc36bcc582048763e481add54a214688538a0419d04"
     },
     {
       "path": "tools/verify/baseline/classic/classic-full-rpm.png",
@@ -651,14 +729,20 @@
     {
       "path": "tools/verify/baseline/classic/classic-gear-11.png",
       "lines": 0,
-      "bytes": 22068,
-      "sha256": "2aa63d0af55f4d6b28452ffc00234829dbf569d4ef926ced1aac9d4fca9b1d55"
+      "bytes": 22825,
+      "sha256": "3e9dbc71d6c98564e90c468874d630fe377fb0538de420224b9fce4970774a03"
     },
     {
       "path": "tools/verify/baseline/classic/classic-hot-tires.png",
       "lines": 0,
-      "bytes": 22332,
-      "sha256": "d914033a956a028f3bdf619267251c6431fe784f5b202705be703a5d6f05c366"
+      "bytes": 22467,
+      "sha256": "0b198727819e173639c22c8be9eb95f6f77bcc7d1736365d5edab02dbb177ff4"
+    },
+    {
+      "path": "tools/verify/baseline/classic/classic-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 23447,
+      "sha256": "e4be8f4a1d829147cb6268a4e70ac8c2c7f1c10c9b91d1762e471c13d5527130"
     },
     {
       "path": "tools/verify/baseline/classic/classic-reverse.png",
@@ -669,8 +753,8 @@
     {
       "path": "tools/verify/baseline/classic/classic-vacuum.png",
       "lines": 0,
-      "bytes": 22321,
-      "sha256": "7b00d755c7a4e30a038504054353987ad4353d442e73fdf241978841baf9457f"
+      "bytes": 22320,
+      "sha256": "9ec9877f3458d06cf3ff34a0ae3866e88c0ecf5f4f0c1c7127ec55f2598d9409"
     },
     {
       "path": "tools/verify/baseline/classic/classic-zero.png",
@@ -693,38 +777,38 @@
     {
       "path": "tools/verify/baseline/driftchain/driftchain-gear-11.png",
       "lines": 0,
-      "bytes": 35432,
-      "sha256": "f950bda01699b9b3beb1228b4f45305ee8c2334aa6f13e86466a3ed5d204cd91"
+      "bytes": 36034,
+      "sha256": "4b780c9ba0798604aec6e75cf56645f4c0c0aecaf7673054f0cefe6060930adf"
     },
     {
       "path": "tools/verify/baseline/driftchain/driftchain-hot-tires.png",
       "lines": 0,
-      "bytes": 35758,
-      "sha256": "94c95b056c888d5d15faeb70cd87bcccf9e41c6cdfe71330568a070ed5e27f5f"
+      "bytes": 35575,
+      "sha256": "eb482dbdcdc08ee44a41899f17b56dfb442f5c03962a88777c1a33f750960717"
+    },
+    {
+      "path": "tools/verify/baseline/driftchain/driftchain-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 36212,
+      "sha256": "148f8624bd588972af05691ba1410b72a95900c5a5ddebbdb3328772f90250a1"
     },
     {
       "path": "tools/verify/baseline/driftchain/driftchain-over-redline.png",
       "lines": 0,
-      "bytes": 30439,
-      "sha256": "30d538d7b52c48f1a74f650e1203c9493ebbe912213312bd86e69ada3abcd569"
+      "bytes": 36033,
+      "sha256": "632cbd7699ea3c8aee986b0eb1bbfa2c29772b3cd8b3a63c1e250989bad875de"
     },
     {
       "path": "tools/verify/baseline/driftchain/driftchain-redline.png",
       "lines": 0,
-      "bytes": 32763,
-      "sha256": "21f035ca5ee7e5b5945deaf47edcf4d4cd67c2e3b9fdfadc92521a834bd25fad"
+      "bytes": 35906,
+      "sha256": "36327a6d994cd2bcad8f66bd0fc9291bb792f081b881a22a910d552344ac3d10"
     },
     {
       "path": "tools/verify/baseline/driftchain/driftchain-reverse.png",
       "lines": 0,
       "bytes": 32139,
       "sha256": "e3995e9e4706178153d72b4851941fb1dc446f4810615323e450410042730d79"
-    },
-    {
-      "path": "tools/verify/baseline/driftchain/driftchain-vacuum.png",
-      "lines": 0,
-      "bytes": 35409,
-      "sha256": "413834322a6082fd2205172eb6f796563544ff617d535c39a4dbd15fb1485061"
     },
     {
       "path": "tools/verify/baseline/driftchain/driftchain-zero.png",
@@ -747,38 +831,38 @@
     {
       "path": "tools/verify/baseline/es/es-gear-11.png",
       "lines": 0,
-      "bytes": 65417,
-      "sha256": "502d464dac1153f2874d4fe01c06bf5ab76908211354a000eb29500dbbdb07d1"
+      "bytes": 65863,
+      "sha256": "381e5cffc533dbd53fee915855661d4866b55a2858d231e254ea137ad40e9add"
     },
     {
       "path": "tools/verify/baseline/es/es-hot-tires.png",
       "lines": 0,
-      "bytes": 66743,
-      "sha256": "d8af71e6d4c3d5dbe4dc8606b4ad7ae0b2fd73226ea3f00f1eb355ee143f7f8d"
+      "bytes": 66852,
+      "sha256": "5a35dda792130010e96047a21eeae2a859d45acdcf1225f286b63fb386b5139f"
+    },
+    {
+      "path": "tools/verify/baseline/es/es-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 68021,
+      "sha256": "6bcd15c66a5377e9584325a42318cf9a47f7713fa9b5af9c3709dfe0553251d9"
     },
     {
       "path": "tools/verify/baseline/es/es-over-redline.png",
       "lines": 0,
-      "bytes": 66581,
-      "sha256": "15e2fdae1d8bc754321fc2a196b53a4bdb7708a0bbd414a6f71b59d1986efd4c"
+      "bytes": 67168,
+      "sha256": "0d0fe6a4a65eace2a617dfd64dffa9548c4a20e1885917a4502c899d978e9fa7"
     },
     {
       "path": "tools/verify/baseline/es/es-redline.png",
       "lines": 0,
-      "bytes": 66073,
-      "sha256": "d57a5579b797ddb36669172e761e63caf8b8645731db5dcdcf5d4ad551d08239"
+      "bytes": 66610,
+      "sha256": "96d06925f4d757ca87e1ee0ca2ebea1b072308b06d8c977a5be42cc9b4a21974"
     },
     {
       "path": "tools/verify/baseline/es/es-reverse.png",
       "lines": 0,
       "bytes": 66044,
       "sha256": "a1106094812ca1a20d143be3a25be113c7f59fae0eb703d01b5de6ebfda921e6"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-vacuum.png",
-      "lines": 0,
-      "bytes": 66649,
-      "sha256": "36eba57fa75e117b816344630c023add11417f6f8f1ac7092171ed50a5d8b7b9"
     },
     {
       "path": "tools/verify/baseline/es/es-zero.png",
@@ -789,32 +873,38 @@
     {
       "path": "tools/verify/baseline/festival/festival-cruise.png",
       "lines": 0,
-      "bytes": 22835,
-      "sha256": "8f6cd66b96c6e36df80fd502ba62bea196f0792fefa80c76bc1eaa857b4ffe2d"
+      "bytes": 22619,
+      "sha256": "3f4c518a27b9bf66d7adb10333de3f71796ade0a7a56ff0f8d767cf2a46bfed6"
     },
     {
       "path": "tools/verify/baseline/festival/festival-full-rpm.png",
       "lines": 0,
-      "bytes": 24649,
-      "sha256": "cd9ae785a6c514e5256e992f4c3474c3f256d8f9ed06497be0a39b760e33badc"
+      "bytes": 24422,
+      "sha256": "be21fe9f847979baac934e29bbba7f9b2fac18f193e2ef07f9e4d5d4a9024c44"
     },
     {
       "path": "tools/verify/baseline/festival/festival-gear-11.png",
       "lines": 0,
-      "bytes": 23447,
-      "sha256": "a621acaae0dfbeb79f52e368ea4bc089afee6f252575a997f3772c11cfc11c2b"
+      "bytes": 23269,
+      "sha256": "f6f07a1dfc89e97b078925c77f094a8eae861e2082ccdb80de499e6ffd8c6781"
     },
     {
       "path": "tools/verify/baseline/festival/festival-ghost-speed.png",
       "lines": 0,
-      "bytes": 21714,
-      "sha256": "d1981326e42f2be39d6c9a723d1251232156a28084b6f9868350c54923d23a19"
+      "bytes": 21499,
+      "sha256": "507b7a2d903d50b8b42cd27563d091ca9e77f785e31b0504eeb259c63fedd803"
     },
     {
       "path": "tools/verify/baseline/festival/festival-hot-tires.png",
       "lines": 0,
-      "bytes": 22996,
-      "sha256": "531a1fd951d987553fc03b454dbd6bf0e54ab1be194dce5d585e98f6ebbf1ed7"
+      "bytes": 22817,
+      "sha256": "2c0fb7421b95ea1b158a352bdb6102b0aaf4b4654d9c23be2c71317b18296526"
+    },
+    {
+      "path": "tools/verify/baseline/festival/festival-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 23314,
+      "sha256": "3afc938a74170f1cff1fed1d34aa53dfc4748d82ee1561300bfc21aea414da10"
     },
     {
       "path": "tools/verify/baseline/festival/festival-reverse.png",
@@ -825,8 +915,8 @@
     {
       "path": "tools/verify/baseline/festival/festival-vacuum.png",
       "lines": 0,
-      "bytes": 22888,
-      "sha256": "b5c911eb133c0c562918094b0c157a70e2d67dbc206a168853ad3830f42dc5b2"
+      "bytes": 22657,
+      "sha256": "8b72390f85270c0d9a9ad7f5044647468c8e4dee58c8e0bfba05711983f82030"
     },
     {
       "path": "tools/verify/baseline/festival/festival-zero.png",
@@ -835,58 +925,196 @@
       "sha256": "fb367a822a9b61bf56d155d5915bf4bb9e54128d4dad3789527d97ec19ada282"
     },
     {
+      "path": "tools/verify/baseline/neon/neon-backdrop-busy.png",
+      "lines": 0,
+      "bytes": 64885,
+      "sha256": "68b041b26c5f7697f9ae1417a523d3f1ac28b98c2b38cf60c3cdc42e00ef2c39"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-cruise.png",
+      "lines": 0,
+      "bytes": 63450,
+      "sha256": "712270718e95a2d9ed2f8a212d1e2a3b17f3ba43bc085b59d5cb0f11615a8de3"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-full-rpm.png",
+      "lines": 0,
+      "bytes": 66861,
+      "sha256": "c8d251e4312e685ade53fe159db1f3adb936c9f956db901b48ea7054cdd52ebb"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-gear-11.png",
+      "lines": 0,
+      "bytes": 66225,
+      "sha256": "d78cc01e127a296374a022358478a901fe9ca6c0fad50380885650d10d7059a7"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-hot-tires.png",
+      "lines": 0,
+      "bytes": 63951,
+      "sha256": "02c06a72533bd176bb0be4c1c49f549dbb6967bd336d176c67735005a3b310ca"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 66467,
+      "sha256": "ff35bc1e1e21c83f2e4ac31e978b3388885d7304d4d9a61351e069f659a4cf51"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-over-redline.png",
+      "lines": 0,
+      "bytes": 64112,
+      "sha256": "19791712673de43f8fcf25edd3583f8496841220944b7ad0dc11a7c3ca768c1b"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-redline.png",
+      "lines": 0,
+      "bytes": 64171,
+      "sha256": "bdd8a132b967557f17146fbcafdbae2b0d15fc21025368087b2d1373f0bc852d"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-reverse.png",
+      "lines": 0,
+      "bytes": 61569,
+      "sha256": "ddd2eaa02218a609880929c2079039daaf26201708c693d9c3321710b996eb4b"
+    },
+    {
+      "path": "tools/verify/baseline/neon/neon-zero.png",
+      "lines": 0,
+      "bytes": 59321,
+      "sha256": "5e74867697fee3790b663ca3f132b30ef233da48f4ac5f0d59b36a672b36434b"
+    },
+    {
       "path": "tools/verify/baseline/nfs19/nfs19-boost-gauge.png",
       "lines": 0,
-      "bytes": 42615,
-      "sha256": "e4bbed63150daf74197aeb23c1399fcfc290e7b88d99a88555be9c5f73fa2141"
+      "bytes": 43603,
+      "sha256": "56d7be95eaa5736caa0e9f0158db12a85efd7494bda2ef81133d10ecebff6336"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-boost-over.png",
+      "lines": 0,
+      "bytes": 42969,
+      "sha256": "b671b93b78048e0358728f5a6694b5c79a5c0934ab59e2918175899b654b2114"
     },
     {
       "path": "tools/verify/baseline/nfs19/nfs19-cruise.png",
       "lines": 0,
-      "bytes": 42818,
-      "sha256": "9989e6f3262beb6d3119b66bb4dd0c222c70336fb9ae737401d71a89c0501129"
+      "bytes": 43181,
+      "sha256": "2ecf99db92e12bdd27c27b5f88a9d0050898d7117becfe7ecf113d6eb44e7dff"
     },
     {
       "path": "tools/verify/baseline/nfs19/nfs19-full-rpm.png",
       "lines": 0,
-      "bytes": 43856,
-      "sha256": "d7e6b410d1546f2bbc0b5e714eea5d809186c8b6b272dac609c3f687c8528c20"
+      "bytes": 44051,
+      "sha256": "2520aa208db9213a31d3523a205219f41b691fa0e2ea800938594d245b76265b"
     },
     {
       "path": "tools/verify/baseline/nfs19/nfs19-gear-11.png",
       "lines": 0,
-      "bytes": 43691,
-      "sha256": "f697ef4c7cfd810a5ece34006f7dfd6a3577f6466e3ff3b86806f60235ac3c98"
+      "bytes": 43830,
+      "sha256": "b77babcc7543234ec3acf11b27a808067ebeb5d5d8ec0011e642eebe7d26c5ce"
     },
     {
       "path": "tools/verify/baseline/nfs19/nfs19-hot-tires.png",
       "lines": 0,
-      "bytes": 42746,
-      "sha256": "f7f96fdbaedafc1e8aae3baf09ca33b67fe245cb7946a53efee5b2693169c882"
+      "bytes": 43308,
+      "sha256": "c14c188a34952a9951a8074914f01ee20bbfb528db3a2a6f61673ee5e19c9bbb"
+    },
+    {
+      "path": "tools/verify/baseline/nfs19/nfs19-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 44552,
+      "sha256": "d606ec646d45e75dc5482368f756db0105487b6b706e99b8c6e3938f8c67fbfa"
     },
     {
       "path": "tools/verify/baseline/nfs19/nfs19-reverse.png",
       "lines": 0,
-      "bytes": 41842,
-      "sha256": "1424ae0ada8496994a8bc7d34523b6cba497f6615a6cd97468a2ff792c5ba75b"
+      "bytes": 42080,
+      "sha256": "deca00963d852fbaec11ee3ae4d1332ba62beeeaa2e1d28c3190ea84c667926d"
     },
     {
       "path": "tools/verify/baseline/nfs19/nfs19-vacuum.png",
       "lines": 0,
-      "bytes": 42615,
-      "sha256": "e4bbed63150daf74197aeb23c1399fcfc290e7b88d99a88555be9c5f73fa2141"
+      "bytes": 43581,
+      "sha256": "9fab8749f68247206d69d05062fd230512e3b4be36ace2968473a8d259aea0e5"
     },
     {
       "path": "tools/verify/baseline/nfs19/nfs19-zero.png",
       "lines": 0,
-      "bytes": 43323,
-      "sha256": "a4b4c84cc5731dcc87102fe9e70173d70b8e269af1dfd227cedc3dfb0b525ed2"
+      "bytes": 43547,
+      "sha256": "8b51b2feecf107e36848955e246e89a035931d68c494ba364d709b141d19aa4f"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-boost-positive.png",
+      "lines": 0,
+      "bytes": 37788,
+      "sha256": "7c2f0f7342eb2ea96b69faaa0fa8cc023186650242afbef554d731b0478baf0b"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-boost-vacuum.png",
+      "lines": 0,
+      "bytes": 36611,
+      "sha256": "5fd09a71e2b96aa7584d68fda8406a3755bc38618ee81a1226e5790707e9aa03"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-cruise.png",
+      "lines": 0,
+      "bytes": 37043,
+      "sha256": "c531f6f52ead1cdf92a8f24a7a9095e2ab2af655bd9753dacb693b230698dce4"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-full-rpm.png",
+      "lines": 0,
+      "bytes": 37877,
+      "sha256": "1b890d49f693e1fc799452e85fd26e3c1077ce9165bc41ca01b1f26c44f9ebc2"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-gear-11.png",
+      "lines": 0,
+      "bytes": 37559,
+      "sha256": "00ecba77e73cc8c70c4b887aa990c648ec59d541c603d7891cb4963772b751f3"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-hot-tires.png",
+      "lines": 0,
+      "bytes": 37274,
+      "sha256": "a583e9325f4257302ec0062547c39aec42230d286fd5ba229b3e5c50189eb99a"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 37539,
+      "sha256": "d1911596c06326882dfaea534ab72f8617002c0bc3d734fadcff8980715cd7fe"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-over-redline.png",
+      "lines": 0,
+      "bytes": 37764,
+      "sha256": "fbd5d8fe1e8c37312b3bbad4a2e457b9555e0b94bd121cac7f40797a9974a3da"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-redline.png",
+      "lines": 0,
+      "bytes": 37535,
+      "sha256": "1486dfbd391da886d70f810aadf5f024de5eb36ac9a67072c7bf04e0910646c3"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-reverse.png",
+      "lines": 0,
+      "bytes": 34073,
+      "sha256": "ca3ba157a1acde7fa7929caa35d2ecf798e94f62e270a1e286ac169d81e49fb3"
+    },
+    {
+      "path": "tools/verify/baseline/rally/rally-zero.png",
+      "lines": 0,
+      "bytes": 32989,
+      "sha256": "aa93f29ecd960f47c02e55083a86e13ebab317750c478476c988200d1d74e6dd"
     },
     {
       "path": "tools/verify/baseline/README.md",
-      "lines": 72,
-      "bytes": 2850,
-      "sha256": "dc450375fad5c60bc91ef673768a7c90d22be225eb562ff266c9e5f12177bcba"
+      "lines": 165,
+      "bytes": 8212,
+      "sha256": "ac1d65038495969c03d59c85303d0a9ee467a978106a1c0305e782f75a2fe797"
     },
     {
       "path": "tools/verify/baseline/ring/ring-cruise.png",
@@ -897,44 +1125,44 @@
     {
       "path": "tools/verify/baseline/ring/ring-full-rpm.png",
       "lines": 0,
-      "bytes": 49316,
-      "sha256": "9301edd90d82253ee7d31d50e75d012904be193b842ed7550d388e92ad6520ce"
+      "bytes": 49014,
+      "sha256": "a045fe6ad294ca34cd27cd03e58d2a4d06b4570d50c79757885053a64117a4c0"
     },
     {
       "path": "tools/verify/baseline/ring/ring-gear-11.png",
       "lines": 0,
-      "bytes": 46881,
-      "sha256": "10e264d9dccbc46a154c63f402dc211fd6a47778477cbf5d80bba17d0c07135e"
+      "bytes": 47325,
+      "sha256": "4aa356395c3f23a272cf537cff2d0dfb11c487175ca1268293b07642588478ff"
     },
     {
       "path": "tools/verify/baseline/ring/ring-hot-tires.png",
       "lines": 0,
-      "bytes": 33714,
-      "sha256": "d42c6a8724edf25cebda7bcc99dfe4ca63192c0f906b5481de0e795e2cbc4fdf"
+      "bytes": 33740,
+      "sha256": "dc7258808585cce12e7bd13adcd310d56812ca2e1b4b3537e65092b0aebee20b"
+    },
+    {
+      "path": "tools/verify/baseline/ring/ring-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 33981,
+      "sha256": "fc7e763a7e9e09877d4fe4431e236b3506241190961d8cee8ac9bf6209177bb7"
     },
     {
       "path": "tools/verify/baseline/ring/ring-over-redline.png",
       "lines": 0,
-      "bytes": 48091,
-      "sha256": "948ba3e3e2dc0040ab365347847f8e04963a467621537952844e9377ac3d9b4f"
+      "bytes": 48274,
+      "sha256": "3da52f6bebeeecf429ab46bcd4e271761c4bf2c00a60d617b414c13158e00c99"
     },
     {
       "path": "tools/verify/baseline/ring/ring-redline.png",
       "lines": 0,
-      "bytes": 33659,
-      "sha256": "5cec5ebbbbe964ffdfbfaa5a218ce630c8e2491f82c8c6fa71f0e2cc403f2ee1"
+      "bytes": 46311,
+      "sha256": "bd1937955b4e11143ab62026aabc52178ccdca4a45090476b063e0300c043bc1"
     },
     {
       "path": "tools/verify/baseline/ring/ring-reverse.png",
       "lines": 0,
       "bytes": 30525,
       "sha256": "c743b818f01bb3f70c1ae58910cb1449adb00456dc9892b4051844991fb483a7"
-    },
-    {
-      "path": "tools/verify/baseline/ring/ring-vacuum.png",
-      "lines": 0,
-      "bytes": 33300,
-      "sha256": "43b6b479b870df6d22dd544360b88183940919c8e0568c0341fa6a0798faf09d"
     },
     {
       "path": "tools/verify/baseline/ring/ring-zero.png",
@@ -945,50 +1173,116 @@
     {
       "path": "tools/verify/baseline/shifttree/shifttree-cruise.png",
       "lines": 0,
-      "bytes": 31175,
-      "sha256": "02370e7bc52decceb8c1a409b69acff47f5c41a040ffeddee7672673b059f72b"
+      "bytes": 31168,
+      "sha256": "6b1d79b9f06abe15a63efe83c58889c66ec91dcaffc30270e73edecaf11554a4"
     },
     {
       "path": "tools/verify/baseline/shifttree/shifttree-full-rpm.png",
       "lines": 0,
-      "bytes": 31817,
-      "sha256": "f6813a24dbe476ad30d46efb1b7375b3306f31a400ac2d0dda633d879fd5966d"
+      "bytes": 31821,
+      "sha256": "9d050b7e925db6f59c121acf3a01c765c9e39a9868794d5d81c73ca34eca13e5"
     },
     {
       "path": "tools/verify/baseline/shifttree/shifttree-gear-11.png",
       "lines": 0,
-      "bytes": 30811,
-      "sha256": "895df05ebc4fb93bfdf7f5956d4fc3f6e9275acc89604944a673b2daa0652f4a"
+      "bytes": 31564,
+      "sha256": "98e1cfecc800167e0cd21763776e66743710a46a504cf518a83effa3ffa8fd5f"
     },
     {
       "path": "tools/verify/baseline/shifttree/shifttree-hot-tires.png",
       "lines": 0,
-      "bytes": 31219,
-      "sha256": "072d3e4fa1f401fbc62b695734adb0db0a4121280f5d654d1d5d7a134846cda4"
+      "bytes": 31310,
+      "sha256": "d3366f20d08ac98aa9fdd2b85d2442867bbbb4ac6e0f81d0329f1c7d8e580474"
     },
     {
       "path": "tools/verify/baseline/shifttree/shifttree-leds.png",
       "lines": 0,
-      "bytes": 31973,
-      "sha256": "7c31027da22b534a9c2e00c86c3685cb7a37fa5dab28815f75eb1819119b64cc"
+      "bytes": 31971,
+      "sha256": "e4f6f6bf0a1031e2d66e2ff6352dc76933cbdb38ecf1dcc2b38c5120828dee34"
+    },
+    {
+      "path": "tools/verify/baseline/shifttree/shifttree-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 31296,
+      "sha256": "c4156bc24a95a38e81cdea66330d724d199249098dd9ad3d2764316b5bb768c6"
     },
     {
       "path": "tools/verify/baseline/shifttree/shifttree-reverse.png",
       "lines": 0,
-      "bytes": 28544,
-      "sha256": "f15536fa5db1c9bd342cffe3a8f62639887db4db37d12c638d59fcbeba848885"
-    },
-    {
-      "path": "tools/verify/baseline/shifttree/shifttree-vacuum.png",
-      "lines": 0,
-      "bytes": 31175,
-      "sha256": "02370e7bc52decceb8c1a409b69acff47f5c41a040ffeddee7672673b059f72b"
+      "bytes": 28441,
+      "sha256": "8c419b960abc064325daba13390a48c1b60150539d90db1faf59e4431cb670c4"
     },
     {
       "path": "tools/verify/baseline/shifttree/shifttree-zero.png",
       "lines": 0,
-      "bytes": 26327,
-      "sha256": "899674116e0c01a3b0fae6f1977a11c6d81a27955c112cde25ce0dd8c218a998"
+      "bytes": 26330,
+      "sha256": "c87316b6d60396d34efb46b29c8dd0d86d3c55280904b3454cb16c8c18f74e8e"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-boost-positive.png",
+      "lines": 0,
+      "bytes": 37884,
+      "sha256": "eeba10f6073a31fed9bccb7fd69fb5897bf5ad954f584c88ee0468ef4e1a8faf"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-boost-vacuum.png",
+      "lines": 0,
+      "bytes": 37443,
+      "sha256": "856d76279e6b7ef676254cb7d15f2a1480664f357a2dc691bbb3f250e5d67f6e"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-cruise.png",
+      "lines": 0,
+      "bytes": 37452,
+      "sha256": "39deba4c9de103679f9f8992fefe0e1dc6dd62f4fc66ce2e9dd500dc534d5d96"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-full-rpm.png",
+      "lines": 0,
+      "bytes": 36709,
+      "sha256": "e8cc7dd3de9155d7b8d9fde7c05363b854bccfe45853711ac32b87434ad2eb78"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-gear-11.png",
+      "lines": 0,
+      "bytes": 38220,
+      "sha256": "0486930b1fcd06a86b3492045e6f73658c9c81b72c2fdcf7dc609a647bd6d685"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-hot-tires.png",
+      "lines": 0,
+      "bytes": 37428,
+      "sha256": "d9b8b85b3a75af446fea04ed82be8fa671344c8af7d7f31b5c1605cd5190b70a"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-menu-maxrpm-zero.png",
+      "lines": 0,
+      "bytes": 38001,
+      "sha256": "5aa2815f844a4b778ff7d0b2d513e829e1aaed97877f04c56fe5607fc196e57e"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-over-redline.png",
+      "lines": 0,
+      "bytes": 37039,
+      "sha256": "faf903dc7f224e9d83b0f9b69ffa9ede53e4ffdccf2ff87594b93178993959f0"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-redline.png",
+      "lines": 0,
+      "bytes": 37747,
+      "sha256": "b697c62fed8a6e5e0968a8b38b89f09a2d8fa87629d18177465f4911b50f8bbe"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-reverse.png",
+      "lines": 0,
+      "bytes": 35790,
+      "sha256": "eee45f7a7171602302803b49be1743c83859803e64770832baf7476cc94d8cc4"
+    },
+    {
+      "path": "tools/verify/baseline/touge/touge-zero.png",
+      "lines": 0,
+      "bytes": 35252,
+      "sha256": "bf62c449a3b47db7de37d7ac3c42c861325ed202d0a54f36ce06d68cf8503f69"
     },
     {
       "path": "tools/verify/FakeGameWindow.cs",
@@ -1004,15 +1298,15 @@
     },
     {
       "path": "tools/verify/Program.cs",
-      "lines": 609,
-      "bytes": 23972,
-      "sha256": "fe0748a4987404647769a802c7de536b6be1b0452c4e716c9972e6f52a66f83b"
+      "lines": 629,
+      "bytes": 25168,
+      "sha256": "0a169f3b7a588df3875428f4a8b6c3e8b56fbd5449ce8eb8a7a2238c9a3d6cec"
     },
     {
       "path": "tools/verify/ResourceProbe.cs",
-      "lines": 248,
-      "bytes": 10126,
-      "sha256": "0e1c54043461103feab83c6d35ca3d92b19f0b452c12bb03b56c0aba7b094d4a"
+      "lines": 274,
+      "bytes": 11766,
+      "sha256": "059d0b408642dbd296af84cf105ac236a2cab41a1a568a65daf78bf19f487e58"
     },
     {
       "path": "tools/verify/ScreenCapture.cs",
@@ -1034,15 +1328,15 @@
     },
     {
       "path": "tools/verify/VerifyOptions.cs",
-      "lines": 115,
-      "bytes": 4225,
-      "sha256": "f445bf9c76321abaaae86ad6891d15a4c6efb5a9113413f72dc2ce7d603f3681"
+      "lines": 136,
+      "bytes": 5276,
+      "sha256": "962754064f521cdd412b745cb65b5731ddc48c539a0f5ebfedeb1564636c0577"
     },
     {
       "path": "tools/verify/VerifyScenarios.cs",
-      "lines": 126,
-      "bytes": 5036,
-      "sha256": "a5b1131319a4efbe1a8e559bdf1e31a5b32c27f165de3ec63f2eb3c2159d71cb"
+      "lines": 241,
+      "bytes": 11500,
+      "sha256": "c14303a19da77b59e50df02b8fe90352bb7364d80f2c808c74aeb30a1466d130"
     },
     {
       "path": "tools/verify/WindowEnumCheck.cs",

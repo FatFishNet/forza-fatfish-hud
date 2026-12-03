@@ -114,17 +114,43 @@ internal static class VerifyScenarios
             case "driftchain":
             case "es":
             case "neon":
-                // 这四个是单表盘，都有关键的「红区起点」与「超红区」表现。
+            case "rally":
+            case "touge":
+            case "timeattack":
+            case "gridarray":
+                // 这几个是单表盘，都有关键的「红区起点」与「超红区」表现。
                 common.Add(new("redline", "转速刚好到红区起点：红区标识应出现", TelemetryFields.Default with
                 {
                     CurrentEngineRpm = 7200f,
                     Gear = 4,
                 }));
-                common.Add(new("over-redline", "超过红区：极简弧环转紫、漂移锁链出斜纹、东京霓虹转淡黄", TelemetryFields.Default with
+                common.Add(new("over-redline", "超过红区：极简弧环转紫、漂移锁链出斜纹、东京霓虹转淡黄、Rally King 红段爆闪、峠道 JDM 指针进红区且 SHIFT 灯亮", TelemetryFields.Default with
                 {
                     CurrentEngineRpm = 7900f,
                     Gear = 4,
                 }));
+
+                // Rally King 与峠道 JDM 都有指针式增压小表（量程 -1.0~3.0 bar），
+                // 单独加两个用例把「真空段（灰调）」和「正压段（琥珀）」都截到 ——
+                // 这是本仪表与其它单表盘最大的差别，漏了等于没验。
+                if (style.Equals("rally", StringComparison.OrdinalIgnoreCase)
+                    || style.Equals("touge", StringComparison.OrdinalIgnoreCase))
+                {
+                    common.Add(new("boost-vacuum", "增压负值（进气真空）：小表走灰调并落在零位左侧", TelemetryFields.Default with
+                    {
+                        CurrentEngineRpm = 4000f,
+                        Gear = 2,
+                        BoostPsi = -0.5f / 0.0689476f,
+                        Throttle = 0,
+                    }));
+                    common.Add(new("boost-positive", "增压正压：小表走琥珀色并落在零位右侧", TelemetryFields.Default with
+                    {
+                        CurrentEngineRpm = 7500f,
+                        Gear = 4,
+                        BoostPsi = 2.4f / 0.0689476f,
+                        Throttle = 255,
+                    }));
+                }
 
                 // 东京霓虹每帧要画约 150 个矩形（73 条扫描线 + 26 栋楼 + 窗光），
                 // 是所有仪表里**绘制调用最密**的一个。下面这个用例不针对某个数值，

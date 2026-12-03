@@ -310,8 +310,85 @@ internal static class Program
                 break;
             }
 
+            case "rally":
+            {
+                using RallyKingScene scene = new(dwrite, customFonts);
+                scene.Draw(
+                    target,
+                    layout,
+                    packet,
+                    hasPacket: true,
+                    learner,
+                    options.MaxRpm,
+                    useLearnedRedline: false,
+                    viewportX: 0,
+                    viewportY: 0,
+                    viewportWidth: viewportWidth,
+                    viewportHeight: viewportHeight,
+                    deltaSeconds: 0);
+                break;
+            }
+
+            case "touge":
+            {
+                using TougeJdmScene scene = new(dwrite, customFonts);
+                scene.Draw(
+                    target,
+                    layout,
+                    packet,
+                    hasPacket: true,
+                    learner,
+                    options.MaxRpm,
+                    useLearnedRedline: false,
+                    viewportX: 0,
+                    viewportY: 0,
+                    viewportWidth: viewportWidth,
+                    viewportHeight: viewportHeight);
+                break;
+            }
+
+            case "timeattack" or "attack":
+            {
+                using TimeAttackScene scene = new(dwrite, customFonts);
+                scene.Draw(
+                    target,
+                    layout,
+                    packet,
+                    hasPacket: true,
+                    learner,
+                    options.MaxRpm,
+                    useLearnedRedline: false,
+                    viewportX: 0,
+                    viewportY: 0,
+                    viewportWidth: viewportWidth,
+                    viewportHeight: viewportHeight,
+                    // 虚线环要一个确定的相位才能出稳定图；固定 0 便于逐像素比对。
+                    deltaSeconds: 0);
+                break;
+            }
+
+            case "gridarray" or "grid":
+            {
+                using GridArrayScene scene = new(dwrite, customFonts);
+                scene.Draw(
+                    target,
+                    layout,
+                    packet,
+                    hasPacket: true,
+                    learner,
+                    options.MaxRpm,
+                    useLearnedRedline: false,
+                    viewportX: 0,
+                    viewportY: 0,
+                    viewportWidth: viewportWidth,
+                    viewportHeight: viewportHeight,
+                    // 档位框闪烁按确定相位出图；固定 0 便于逐像素比对。
+                    deltaSeconds: 0);
+                break;
+            }
+
             default:
-                throw new ArgumentException($"不支持的样式：{options.Style}（可用：altezza / nfs19 / es / ring / driftchain / neon）");
+                throw new ArgumentException($"不支持的样式：{options.Style}（可用：altezza / nfs19 / es / ring / driftchain / neon / rally / touge / timeattack / gridarray）");
         }
     }
 

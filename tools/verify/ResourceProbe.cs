@@ -160,11 +160,37 @@ internal sealed class ResourceProbe : IDisposable
                 $"线程数增长 {threadSlope:F1} 个/分钟（{body[0].ThreadCount} → {body[^1].ThreadCount}）—— 疑似线程泄漏");
         }
 
-        // ③ 私有内存增长：1 MB/分钟以上才算异常。
-        //    这一条最可靠：托管堆与工作集都会被 GC/系统压力干扰，私有字节不会凭空长。
-        if (privSlope > 1024 * 1024)
+        // ③ 私有内存增长：**同样用「斜率 + 首尾差」双条件**（2026-12-02 修）。
+        //    <para>
+        //    原来只看斜率 > 1MB/分钟，30 秒短样本下**极易假阳性**：私有字节在启动后
+        //    还会因为工作集建立、GC 水位抬升而缓慢爬一段，最小二乘拟合出来的斜率
+        //    经常落在 1~5 MB/分钟，但曲线其实是「爬一段就平」、末值甚至低于峰值。
+        //    </para>
+        //    <para>
+        //    实测（2026-12-02，峠道 JDM 与 Rally King 各一次）：
+        //    <c>ws_mb</c> 从 194 爬到 268 后完全走平，末值 260 **低于**峰值 268，
+        //    句柄末值 2393 **低于**峰值 2404 —— 却因为斜率 1.54 / 4.83 MB/分钟被判失败。
+        //    这正是交接单 §6(m) 记的那个坑。
+        //    </para>
+        //    <para>
+        //    真泄漏的特征是**首尾确实涨了**（且末值接近或高于峰值），只看斜率会把
+        //    「启动爬坡」和「平台期噪声」全都算进去。首尾差要求 8MB：50 秒窗口内
+        //    涨不到 8MB 的缓坡，对 260MB 的进程完全在正常波动范围内。
+        //    </para>
+        double privHead = body[0].PrivateBytes;
+        double privTail = body[^1].PrivateBytes;
+        double privPeak = body.Max(s => s.PrivateBytes);
+        double privDelta = privTail - privHead;
+
+        // 末值明显低于峰值 = 已经回落过，说明只是爬坡，不是单调泄漏。
+        bool privFellBack = privTail < privPeak - (2 * 1024 * 1024);
+
+        if (privSlope > 1024 * 1024 && privDelta > 8 * 1024 * 1024 && !privFellBack)
         {
-            findings.Add($"私有内存增长 {privSlope / 1024 / 1024:F2} MB/分钟 —— 疑似内存增长");
+            findings.Add(
+                $"私有内存增长 {privSlope / 1024 / 1024:F2} MB/分钟"
+                + $"（{privHead / 1024 / 1024:F0} → {privTail / 1024 / 1024:F0} MB，峰值 {privPeak / 1024 / 1024:F0}）"
+                + " —— 疑似内存增长");
         }
 
         // ④ 托管堆：只作为**提示**，不单独判定失败。

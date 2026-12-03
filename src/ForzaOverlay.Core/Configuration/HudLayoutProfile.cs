@@ -20,6 +20,18 @@ public sealed class HudLayoutProfile
 
     public HudModuleLayout TokyoNeonLayout { get; set; } = HudLayoutDefaults.TokyoNeonDefault();
 
+    /// <summary>Rally King 布局（505×356 基准）。</summary>
+    public HudModuleLayout RallyKingLayout { get; set; } = HudLayoutDefaults.RallyKingDefault();
+
+    /// <summary>峠道 JDM 布局（417×296 基准）。</summary>
+    public HudModuleLayout TougeJdmLayout { get; set; } = HudLayoutDefaults.TougeJdmDefault();
+
+    /// <summary>Time Attack 布局（338×338 基准，正圆表盘）。</summary>
+    public HudModuleLayout TimeAttackLayout { get; set; } = HudLayoutDefaults.TimeAttackDefault();
+
+    /// <summary>格阵 GRID-6 布局（598×240 基准，矩形长带）。</summary>
+    public HudModuleLayout GridArrayLayout { get; set; } = HudLayoutDefaults.GridArrayDefault();
+
     public HudModuleLayout TireLayout { get; set; } = HudLayoutDefaults.TireDefault();
 
     public HudModuleLayout PerfLayout { get; set; } = HudLayoutDefaults.PerfDefault();

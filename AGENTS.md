@@ -25,6 +25,14 @@ Forza Fat Fish HUD —— Forza Horizon 4/5/6 实时遥测 HUD 悬浮层，C# / 
 - **不引入新第三方包**，除 Vortice / NHotkey，除非用户同意。
 - **`tools/` 下的项目不进 `.sln`。**
 - 不加托盘图标；不重新引入 WPF HUD 渲染；不在定槽之外加额外间距；不打包 Windows 自带字体。
+- **只对 16:9 负责**（用户 2026-12-02 再次明确）：布局默认值只按 16:9 推导。
+  另外 5 个比例档（16:10 / 21:9 / 32:9 / 48:9 / 自定义）**不修、不测、不提议改用户配置**。
+  它们存着老默认值属正常，不是 bug，不要当问题上报。
+- **红区两个已知项已放弃，不要再提**（用户 2026-12-02 拍板）：
+  ① `GetRedlineRatio` 的 0.88 硬阈值（跨阈值红区跳约 2.45%）；
+  ② `BuildKey` 含 `CarPerformanceIndex` 导致同车多档案（PI 变了就换档案，红区差约 2.27%）。
+  两者都是**统计量**，靠多跑样本自然覆盖，不修、不写用例、不写建议。
+  **除非后续又发现类似问题**，否则不要在报告里把它们列成「待办缺陷」。
 - **新增 `.gitignore` 规则后必须查是否误伤源码**：用 `git ls-files -- <目录>` 看**文件个数**，不能只看得到 csproj。`!` 否定规则对被排除目录无效。
 
 ### 交付标准
@@ -32,6 +40,7 @@ Forza Fat Fish HUD —— Forza Horizon 4/5/6 实时遥测 HUD 悬浮层，C# / 
 - **改 `.cs` 后必须跑 `lsp_diagnostics` 零错误再报告**；LSP 只是快速反馈，语义以 `dotnet build` 为准。它只对属于某个 csproj 的文件生效，`temp\` 等工程外文件永远返回 0 条（假阴性）。
 - **编译后必须报告「已编译：N 警告 M 错误」，0 警告是交付标准。**
 - **新仪表必须四步全过**：snapshot 几何 → **verify 资源与长跑（不能省）** → selftest 逻辑 → judge 外观。详见 `agent_docs/lessons/testing.md`。
+- **verify 报「通过」不等于性能合格**：必须从 `app-work/logs/perf/*.csv` 提取 CPU/GPU/draw p50 写进报告，与 `agent_docs/lessons/workflow.md` 的参考值对照。数据一直在，缺的是读出来。
 - **改布局/尺寸后同步更新 `docs/HUD模块开发说明.md` 的基准尺寸。**
 
 ---
@@ -41,13 +50,13 @@ Forza Fat Fish HUD —— Forza Horizon 4/5/6 实时遥测 HUD 悬浮层，C# / 
 | 当你在做… | 必读 |
 |---|---|
 | 改 `Rendering/**`、新增仪表、调 Direct2D 绘制 | `agent_docs/lessons/rendering.md`（21 条）+ `docs/HUD模块开发说明.md` |
-| 改 `Learning/**`、断油检测、红区公式 | `agent_docs/lessons/cut-learning.md`（10 条） |
+| 改 `Learning/**`、断油检测、红区公式 | `agent_docs/lessons/cut-learning.md`（15 条） |
 | 改档内峰值、升挡采样、换挡提示灯组 | `agent_docs/lessons/shift-sampling.md`（9 条） |
 | **接到任何改动任务、不确定该跑哪些工具** | **`agent_docs/lessons/workflow.md`（分流表，先看这个）** |
 | 改红区/量程/遥测字段读取、写 snapshot 用例 | `agent_docs/lessons/telemetry-redline.md`（9 条）+ `docs/遥测字段覆盖表.md` |
 | 改 `Configuration/**`、加设置项、加枚举值、配置迁移 | `agent_docs/lessons/config.md`（3 条） |
 | 编译、发布、改文件编码、跑命令行 | `agent_docs/lessons/build.md`（10 条） |
-| 写/改 `tools/selftest`、跑 snapshot/verify/judge | `agent_docs/lessons/testing.md`（15 条）+ `tools/README.md` |
+| 写/改 `tools/selftest`、跑 snapshot/verify/judge | `agent_docs/lessons/testing.md`（17 条）+ `tools/README.md` |
 | 改 `Diagnostics/**`、`PerformanceMonitor`、排查卡顿 | `agent_docs/lessons/performance.md`（7 条） |
 | 查目录结构、模块清单、字段覆盖 | `docs/项目地图.md`（唯一权威） |
 | 查 UI 规范 | `docs/UI统一标准.md` |

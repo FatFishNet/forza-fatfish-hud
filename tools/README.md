@@ -56,6 +56,38 @@ dotnet run --project tools/verify -- --exe src/ForzaOverlay.App/bin/Debug/net8.0
 **新样式要跑 verify 必须先加样式支持**：`tools/verify/VerifyScenarios.cs` 里每个样式有独立用例集，
 不是自动就有。漏了这步就会产生「verify 不支持新样式 → 那就不跑了吧」的错觉。
 
+### ⚠️ verify 报「通过」不等于性能合格
+
+`verify` 的结论只判**有没有泄漏**，**不判性能水平**。
+东京霓虹 draw 2.05ms 和 Rally King 0.84ms 在报告里都写「通过」，从结论看不出差别。
+
+**每次改绘制 / 新增仪表，都要从 `app-work/logs/perf/*.csv` 把性能数字读出来写进报告：**
+
+| 列 | 含义 |
+|---|---|
+| `11` | CPU 百分比（面板上显示的就是它） |
+| `12` | GPU 百分比 |
+| `8` | `draw_p99` 绘制耗时（ms） |
+| `14` | 显存 MB |
+| `15` | 工作集 MB |
+| `17` | 句柄数 |
+| `21` | `alloc_kb` 每秒分配 |
+
+**看 draw 的均值 + p50 + p95**：均值会被启动首帧的离群点拉高，**p50 才代表日常手感**。
+
+参考值（2026-12-02 实测，RX 6750 GRE / 12 核 / 60Hz / 30s）：
+
+| 样式 | CPU 均 | GPU 均 | draw 均 | draw p50 | 显存 |
+|---|---|---|---|---|---|
+| `rally` | 0.66% | 0.88% | 0.84ms | **0.90** | 38MB |
+| `ring` | 1.05% | 0.83% | 0.94ms | **0.80** | 45MB |
+| `driftchain` | 1.08% | 0.77% | 1.12ms | **0.90** | 45MB |
+| `neon` | 1.27% | 1.06% | 2.05ms | **1.90** | 46MB |
+
+> 这是**同一台机器上的相对参照**，换硬件绝对值会整体平移。
+> 拿它判断的是**新仪表相对现有样式的倍率**，不是「超过 X ms 就算失败」。
+> 新仪表 draw p50 超过最快样式 3 倍时，报告里必须写清原因（设计密度？图元多？还是实现有浪费？）。
+
 ### layout_solve.py 的几个要点
 
 - **`--self-check` 先跑**：它用 `HudLayoutDefaults.cs` 里的真值验公式，
@@ -178,7 +210,7 @@ python tools/colors.py a.png --premultiplied
 ## snapshot —— 离屏快照（本项目专属）
 
 ```bash
-dotnet run --project tools/snapshot --style <altezza|nfs19|es|ring|driftchain> -o <输出.png> [参数]
+dotnet run --project tools/snapshot --style <altezza|nfs19|es|ring|driftchain|neon|rally|touge|timeattack|gridarray> -o <输出.png> [参数]
 ```
 
 **工程约束**：独立 csproj、**不进 `.sln`**，主程序的编译与发布完全不受影响。
@@ -206,6 +238,7 @@ snapshot 把**视口设成和输出画布一致**，于是 `WidthRatio=1` 时 `s
 | `--gear` | 档位：-1=R、0=N、1~10、11=换挡中 | 4 |
 | `--boost` | 增压 bar，可负；`none` 表示不指定 | 1.2 |
 | `--throttle` / `--brake` | 0–255 | 200 / 0 |
+| `--torque` / `--power` | 扭矩 N·m / 功率瓦特；**验 4 位数边界时用**（如 `--torque 1250`） | 480 / 320000 |
 
 数据全部是**确定值**，不用随机数或正弦动画 —— 同一个命令永远出同一张图，这样才能对比。
 
@@ -252,7 +285,7 @@ HUD 的显示判定（`HudVisibilityRules`）要求：遥测开关开 + 识别�
 | 参数 | 说明 | 默认 |
 |---|---|---|
 | `--exe` | 被测程序路径 | 本工具目录下的 `ForzaFatFishHUD.exe` |
-| `--style` | 8 种样式：`classic` / `festival` / `shifttree` / `nfs19` / `altezza` / `es` / `ring` / `driftchain` | `altezza` |
+| `--style` | 13 种样式：`classic` / `festival` / `shifttree` / `nfs19` / `altezza` / `es` / `ring` / `driftchain` / `neon` / `rally` / `touge` / `timeattack` / `gridarray` | `altezza` |
 | `-o, --out-dir` | 截图与 `report.md` 的输出目录 | `temp/verify` |
 | `--hold` | 外观用例之后的额外采样秒数（**不足 30 秒会自动提升到 30**） | 60 |
 | `--sample-ms` | 采样间隔 | 1000 |
@@ -274,8 +307,10 @@ HUD 的显示判定（`HudVisibilityRules`）要求：遥测开关开 + 识别�
 | `vacuum` | 负增压（进气真空），只给有增压表的样式 |
 | `hot-tires` | 轮胎过热 + 打滑 |
 
-单表盘（es / ring / driftchain）额外跑 `redline` / `over-redline`；
+单表盘（es / ring / driftchain / neon / rally / touge / timeattack / gridarray）额外跑 `redline` / `over-redline`；
 shifttree 跑 `leds`；nfs19 跑 `boost-gauge` / `boost-over`；altezza 跑 `three-gauges`。
+neon 额外跑 `backdrop-busy`（盘内背景满载，绘制密度最高工况）；
+rally 与 touge 额外跑 `boost-vacuum` / `boost-positive`（指针式增压小表的真空段与正压段）。
 
 ### 两个「两步走」的用例
 
@@ -332,8 +367,17 @@ shifttree 跑 `leds`；nfs19 跑 `boost-gauge` / `boost-over`；altezza 跑 `thr
 
 ## verify 的基准图
 
-`tools/verify/baseline/` 存着 8 种样式 × 各用例的**裁剪图**（只留 HUD 视口），
-共 72 张 / 3.11 MB。判定线 `tools/judge.py` 直接读它做对比。
+`tools/verify/baseline/` 存着 13 种样式 × 各用例的**裁剪图**（只留 HUD 视口），
+共 122 张。判定线 `tools/judge.py` 直接读它做对比。
+
+> ⚠️ **喂给 `make_baseline.py` 的目录只能装当前要重拍的那个样式**（`<根>/<样式名>/*.png`）。
+> 实测踩过：把 `temp/verify-all` 整个喂进去，里面躺着的 8 个样式历史截图会被一起重拍，
+> 而那批图可能来自旧代码版本 —— 基线就这么被悄悄改掉了。只喂一个样式的临时目录。
+
+> ⚠️ **`make_baseline.py` 要求输入目录是 `<根>/<样式名>/*.png` 的层级**，
+> 而 `verify -o` 直接把图写在输出根目录下。所以要先把截图整理进一个样式子目录再跑，
+> 否则会「裁剪 0 张」静默成功。另外别把 `app-work/`（verify 的临时工作目录）一起拷进去 ——
+> 它会被当成一个名叫 `app-work` 的样式建出空目录。
 
 ```bash
 # 从一次完整运行的截图重新生成基准
@@ -426,7 +470,7 @@ python tools/judge.py temp/verify-all
 # 只判某个样式
 python tools/judge.py temp/verify-all --style ring
 
-# 基准自检：拿基准跟自己比，应该 72/72 全过
+# 基准自检：拿基准跟自己比，应该 104/104 全过
 python tools/judge.py --self-check
 
 # 换容差档位 / 留一份 JSON
@@ -606,7 +650,7 @@ python tools/render.py page.html --svg out.svg --svg-id cluster --wait 2500
 - `arc` 数齿会漏检 1–3 个（齿尖抗锯齿会让最细处断档）。咬地鲨实测 89/90。
   **要精确数齿，用生成的 C# 源码数，不要从截图数。**
 - `blobs` 用纯 Python 走栈，大区域会慢；加 `--region` 限定范围。
-- snapshot 支持 `altezza` / `nfs19` / `es` / `ring` / `driftchain` 五种样式；经典 / GHOST / SHIFT TREE 的绘制代码写在 `HudScene` 内部、依赖 `AppServices.CurrentSettings`，暂未接入。
+- snapshot 支持 `altezza` / `nfs19` / `es` / `ring` / `driftchain` / `neon` / `rally` 七种样式；经典 / GHOST / SHIFT TREE 的绘制代码写在 `HudScene` 内部、依赖 `AppServices.CurrentSettings`，暂未接入。
 
 ## 两条测量原则
 

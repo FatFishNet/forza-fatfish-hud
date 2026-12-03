@@ -63,12 +63,19 @@ public sealed class HudScene : IDisposable
     private RingScene? _ringScene;
     private DriftChainScene? _driftChainScene;
     private TokyoNeonScene? _tokyoNeonScene;
+    private RallyKingScene? _rallyKingScene;
+    private TougeJdmScene? _tougeJdmScene;
+    private TimeAttackScene? _timeAttackScene;
+    private GridArrayScene? _gridArrayScene;
 
     /// <summary>
     /// 最后一次有效的最大转速。游戏在菜单 / 车库 / 暂停时不发该值（为 0），
     /// 用它顶住，避免量程与指针在进出菜单时跳变。
     /// </summary>
-    private float _maxRpm = 8000f;
+    private float _maxRpm;
+
+    /// <summary>上一次看到的车辆 ID，用于判断换车并重置量程缓存。</summary>
+    private int _lastCarOrdinal = int.MinValue;
 
     /// <summary>
     /// 无增压车辆检测。自然吸气车同样会填 Boost 字段且数值漂移，
@@ -149,6 +156,10 @@ public sealed class HudScene : IDisposable
             _ringScene = new RingScene(_dwrite, _customFonts);
             _driftChainScene = new DriftChainScene(_dwrite, _customFonts);
             _tokyoNeonScene = new TokyoNeonScene(_dwrite, _customFonts);
+            _rallyKingScene = new RallyKingScene(_dwrite, _customFonts);
+            _tougeJdmScene = new TougeJdmScene(_dwrite, _customFonts);
+            _timeAttackScene = new TimeAttackScene(_dwrite, _customFonts);
+            _gridArrayScene = new GridArrayScene(_dwrite, _customFonts);
 
             // 经典面板增压列的定槽：构造期按字体实测一次，之后每帧直接用。
             _classicBoostCells = HudDraw.BuildSignedCells(_dwrite, _classicValueFormat, HudDraw.BoostDecimals, 19f);
@@ -421,11 +432,77 @@ public sealed class HudScene : IDisposable
                 delta);
         }
 
+        if (settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.RallyKing)
+        {
+            _rallyKingScene?.Draw(
+                target,
+                settings.ActiveLayout.RallyKingLayout,
+                _packet,
+                _hasPacket,
+                _shiftLearner,
+                EffectiveMaxRpm(),
+                settings.EnableRedlineCalibration,
+                viewportX,
+                viewportY,
+                viewportWidth,
+                viewportHeight,
+                delta);
+        }
+
+        if (settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.TougeJdm)
+        {
+            _tougeJdmScene?.Draw(
+                target,
+                settings.ActiveLayout.TougeJdmLayout,
+                _packet,
+                _hasPacket,
+                _shiftLearner,
+                EffectiveMaxRpm(),
+                settings.EnableRedlineCalibration,
+                viewportX,
+                viewportY,
+                viewportWidth,
+                viewportHeight);
+        }
+
+        if (settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.TimeAttack)
+        {
+            _timeAttackScene?.Draw(
+                target,
+                settings.ActiveLayout.TimeAttackLayout,
+                _packet,
+                _hasPacket,
+                _shiftLearner,
+                EffectiveMaxRpm(),
+                settings.EnableRedlineCalibration,
+                viewportX,
+                viewportY,
+                viewportWidth,
+                viewportHeight,
+                delta);
+        }
+
+        if (settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.GridArray)
+        {
+            _gridArrayScene?.Draw(
+                target,
+                settings.ActiveLayout.GridArrayLayout,
+                _packet,
+                _hasPacket,
+                _shiftLearner,
+                EffectiveMaxRpm(),
+                settings.EnableRedlineCalibration,
+                viewportX,
+                viewportY,
+                viewportWidth,
+                viewportHeight,
+                delta);
+        }
+
         if (settings.ShowTirePanel)
         {
             DrawTirePanel(target, settings, viewportX, viewportY, viewportWidth, viewportHeight);
         }
-
         if (settings.ShowPerfPanel)
         {
             DrawPerfPanel(target, settings, viewportX, viewportY, viewportWidth, viewportHeight);
@@ -969,8 +1046,18 @@ public sealed class HudScene : IDisposable
 
             // 游戏在菜单 / 暂停 / 车库时不发有效量程（EngineMaxRpm 为 0），
             // 若直接回退到兜底 8000，进菜单后盘面量程会突变、指针也会顶格。
-            // 这里只记住"最后一次有效值"，退出菜单后自动沿用真实量程。
-            if (frame.Packet.EngineMaxRpm > 1f)
+            // 这里只记住最后一次有效值，退出菜单后自动沿用真实量程。
+            //
+            // ⚠️ **只升不降**（2026-12-02）：过渡帧会吐出偏小的非零值（9999.995 → 8999.x），
+            // 直接赋值会让量程在 10000 / 9000 之间来回跳，红区分母跟着变。
+            // 换车时用 CarOrdinal 变化重置 —— 比档案键简单，渲染层不需要 Bundle learning 的键格式。
+            if (frame.Packet.CarOrdinal != _lastCarOrdinal)
+            {
+                _lastCarOrdinal = frame.Packet.CarOrdinal;
+                _maxRpm = 0f;
+            }
+
+            if (frame.Packet.EngineMaxRpm > 1f && frame.Packet.EngineMaxRpm > _maxRpm)
             {
                 _maxRpm = frame.Packet.EngineMaxRpm;
             }
@@ -990,12 +1077,27 @@ public sealed class HudScene : IDisposable
     }
 
     /// <summary>
-    /// 当前使用的最大转速：优先取本次包的 EngineMaxRpm，无效则沿用上一次的有效值，
-    /// 从未拿到过有效值时用 8000 兜底。所有面板统一走这里，不要各自回退。
+    /// 当前使用的最大转速（表盘量程）。所有面板统一走这里，不要各自回退。
+    /// <para>
+    /// ⚠️ **只升不降**（2026-12-02 修）。原实现是「当前帧有效就用当前帧、否则用 `_maxRpm`」，
+    /// 于是游戏在换挡 / 减速 / 进车库的过渡帧吐出偏小值时（实测同一辆车平时 9999.995、
+    /// 偶发 8999.x）会被直接采信，量程从 10000 跳到 9000，红区分母也跟着变、表现为红区突然变大。
+    /// </para>
+    /// <para>
+    /// `EngineMaxRpm` 是**车辆静态规格**，一辆车从进图到退出不会变小 —— 变小只可能是脏帧。
+    /// 真正换车时 <see cref="ShiftPointLearner"/> 的档案键会变并重置自己的缓存，
+    /// 这里靠 <see cref="_maxRpm>"/> 在检测到档案键变化时清掉（见 <see cref="PumpPacket"/>）。
+    /// </para>
     /// </summary>
     private float EffectiveMaxRpm()
     {
-        return _hasPacket && _packet.EngineMaxRpm > 1f ? _packet.EngineMaxRpm : _maxRpm;
+        if (_hasPacket && _packet.EngineMaxRpm > 1f && _packet.EngineMaxRpm > _maxRpm)
+        {
+            _maxRpm = _packet.EngineMaxRpm;
+        }
+
+        // 从未见过有效值（刚启动 / 换车瞬间）时用 8000 兜底，避免量程为 0 导致除零。
+        return _maxRpm > 1f ? _maxRpm : 8000f;
     }
 
     private float packetRatio()
@@ -1018,6 +1120,10 @@ public sealed class HudScene : IDisposable
         _ringScene?.Dispose();
         _driftChainScene?.Dispose();
         _tokyoNeonScene?.Dispose();
+        _rallyKingScene?.Dispose();
+        _tougeJdmScene?.Dispose();
+        _timeAttackScene?.Dispose();
+        _gridArrayScene?.Dispose();
         _shiftTreePanel?.Dispose();
         _ghostPanel?.Dispose();
         _textLayoutCache.Dispose();

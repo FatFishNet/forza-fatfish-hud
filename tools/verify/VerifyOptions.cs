@@ -39,7 +39,7 @@ internal sealed class VerifyOptions
     private static readonly string[] KnownStyles =
     [
         "classic", "festival", "ghost", "shifttree", "nfs19",
-        "altezza", "es", "ring", "driftchain", "neon",
+        "altezza", "es", "ring", "driftchain", "neon", "rally", "touge", "timeattack", "gridarray",
     ];
 
     public static VerifyOptions Parse(string[] args)
@@ -116,7 +116,7 @@ internal sealed class VerifyOptions
 
         --exe <路径>       被测程序（默认取本工具目录下的 ForzaFatFishHUD.exe）
         --style <名>       仪表样式：classic / festival / shifttree / nfs19 /
-                           altezza / es / ring / driftchain / neon（默认 altezza）
+                           altezza / es / ring / driftchain / neon / rally / touge / timeattack / gridarray（默认 altezza）
         -o, --out-dir      输出目录（默认 temp/verify），截图与 report.md 都写在这里
         --port <端口>      遥测 UDP 端口（默认 23333）
         --warmup <毫秒>    启动后预热时间（默认 3000）

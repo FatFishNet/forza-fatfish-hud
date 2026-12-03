@@ -40,6 +40,17 @@ internal sealed class SnapshotOptions
     /// <summary><c>--boost none</c> 时置真：告诉面板按「无增压车辆」处理。</summary>
     public bool NoBoost { get; private set; }
 
+    /// <summary>
+    /// 扭矩（N·m）与功率（瓦特）。默认 480 / 320000（≈320 kW）。
+    /// <para>
+    /// 加这两个参数是为了验**位数边界**：格阵的三宫格按 4 位预留定槽，
+    /// 3 位数看不出溢出，必须能造出 4 位数才能量到右边界（2026-12-03 加）。
+    /// </para>
+    /// </summary>
+    public float Torque { get; private set; } = 480f;
+
+    public float PowerWatts { get; private set; } = 320000f;
+
     public byte Throttle { get; private set; } = 200;
 
     public byte Brake { get; private set; }
@@ -89,10 +100,10 @@ internal sealed class SnapshotOptions
     {
         Console.WriteLine(
             """
-            用法： snapshot --style <altezza|nfs19|es|ring|driftchain> -o <输出.png> [参数]
+            用法： snapshot --style <altezza|nfs19|es|ring|driftchain|neon|rally|touge> -o <输出.png> [参数]
 
             必填
-              --style <名>        仪表样式：altezza / nfs19 / es / ring / driftchain
+              --style <名>        仪表样式：altezza / nfs19 / es / ring / driftchain / neon / rally / touge
               -o, --output <路径> 输出 PNG 路径
 
             画布
@@ -108,6 +119,8 @@ internal sealed class SnapshotOptions
               --boost <bar>       增压，可负（默认 1.2）；给 none 表示不指定
               --throttle <0-255>  油门（默认 200）
               --brake <0-255>     刹车（默认 0）
+              --torque <N·m>      扭矩（默认 480）；验 4 位数边界时给 1000 以上
+              --power <瓦特>      功率（默认 320000 ≈ 320 kW）
 
             示例
               # 咬地鲨，静置小图
@@ -217,6 +230,14 @@ internal sealed class SnapshotOptions
                     break;
                 }
 
+                case "--torque":
+                    options.Torque = ParseFloat(Next(args, ref i));
+                    break;
+
+                case "--power":
+                    options.PowerWatts = ParseFloat(Next(args, ref i));
+                    break;
+
                 default:
                     throw new ArgumentException($"未知参数：{arg}");
             }
@@ -299,8 +320,8 @@ internal sealed class SnapshotOptions
             Brake = Brake,
 
             // Power / Torque 给一组合理值，经典面板会显示它
-            Power = 320000f,
-            Torque = 480f,
+            Power = PowerWatts,
+            Torque = Torque,
             Fuel = 0.75f,
 
             // 四个轮胎给不同值，方便检查各格是否独立

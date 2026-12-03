@@ -4,7 +4,7 @@
 
 ## 这是什么
 
-8 种样式 × 各自用例的**裁剪图**，只保留 HUD 视口区域（`x=28 y=51 w=1264 h=681`），
+13 种样式 × 各自用例的**裁剪图**，只保留 HUD 视口区域（`x=28 y=51 w=1264 h=681`），
 去掉桌面壁纸、任务栏、终端窗口等无关像素。
 
 | 样式 | 张数 | 用例 |
@@ -14,20 +14,30 @@
 | shifttree | 8 | 公共集 + `leds` |
 | nfs19 | 10 | 公共集 + `boost-gauge` + `boost-over` + `vacuum` |
 | altezza | 9 | 公共集 + `three-gauges` + `vacuum` |
-| es | 9 | 公共集 + `redline` / `over-redline` |
-| ring | 8 | 同上 |
-| driftchain | 8 | 同上 |
+| es | 9 | 同上（`redline` / `over-redline`） |
+| ring | 9 | 同上 |
+| driftchain | 9 | 同上 |
+| neon | 10 | 同上 + `backdrop-busy` |
+| rally | 11 | 同上 + `boost-vacuum` / `boost-positive` |
+| touge | 11 | 同上 + `boost-vacuum` / `boost-positive` |
+| timeattack | 9 | 同上（无增压小表，故不含 boost 用例） |
+| gridarray | 9 | 同上（增压只显示数字、无小表，故不含 boost 用例） |
 
 公共集：`cruise` / `full-rpm` / `zero` / `gear-11` / `reverse` / `menu-maxrpm-zero` / `hot-tires`。
 （`vacuum` 不在公共集里 —— 只有**真的画增压表**的样式才发负压，见下。）
 
-合计 **72 张**。
+合计 **122 张**。
 
 ## 为什么真空用例只给部分样式
 
 `vacuum` 只在 nfs19 / altezza / classic / festival(GHOST) 这几个**有增压显示**的样式上发，
-其余样式（es / shifttree / ring / driftchain）根本不渲染增压 —— 给它们发负压值
+其余样式（es / shifttree / ring / driftchain / neon）根本不渲染增压 —— 给它们发负压值
 不会改变任何一个像素，只会多存一张和 `cruise` 逐字节相同的图。
+
+> **neon 连正压也不画**：东京霓虹在原型阶段就移除了增压小表（见
+> `docs/东京霓虹规格.md` §6），所以它两个增压用例一个都没有。
+> **rally 是唯一同时发真空与正压的样式**（`boost-vacuum` −0.5bar / `boost-positive` +1.5bar），
+> 因为它的指针式增压小表量程横跨 −1.0 ~ 3.0，真空段和正压段是两套不同的几何。
 
 ## ⚠️ 负压值必须落在量程内
 
@@ -139,7 +149,23 @@ python tools/verify/make_baseline.py temp/verify-all tools/verify/baseline
 ## 生成环境
 
 ```
-2026-11-30 22:41  1920×1080  100% 缩放  Windows 11
+2026-12-03 16:4x  1920×1080  100% 缩放  Windows 11
 HUD 视口 x=28 y=51 w=1264 h=681（模拟窗口固定在左上 20,20，1280×720）
-72 张；判定线自检 + 真机截图回判均 72/72 通过；连跑两次逐图一致
+122 张 / 13 样式 / 4.9 MB；判定线自检 122/122 通过
 ```
+
+基准是**分批长出来的**，每一批只重拍自己那几个样式，其余样式原封不动继续可用：
+
+| 批次 | 累计张数 | 说明 |
+|---|---|---|
+| 初版（2026-11-30） | 67 | 8 样式，用例集尚未收齐 |
+| 补 `menu-maxrpm-zero` 等公共用例 | 82 | 加 Rally King 之前的稳定态，备份在 `temp/baseline-backup-20261202/` |
+| 加 Rally King（2026-12-02） | 93 | 新增 rally 11 张 |
+| 刻度重排 + 峠道 JDM（2026-12-02 晚） | **104** | rally 11 + neon 10 重拍（刻度数字 0..9 → 0..N）、新增 touge 11；旧 rally/neon 备份在 `temp/baseline-backup-20261202-touge/` |
+| Rally King 红区/位置修复（2026-12-02 夜） | **104** | 仅重拍 rally 11 张：红区段改为跟学习红区走（原写死末 5 段，比红区早约 340 转点亮）、默认位置左下 → 右下（X 0.03→0.70 / Y 0.66→0.64）。其余 10 样式代码未动，基线原封未动继续可用。旧 rally 11 张备份在 `temp/baseline-backup-20261202-redfix/` |
+| 峠道 JDM 刻度格数修复（2026-12-02 深夜） | **104** | 仅重拍 touge 11 张：`TickCount` 写死 18 → 改 `千转数 × 2`（与数字 `top` 同源）。10000 量程从「18 格 / 9 个大刻度 + 11 个数字」改成「21 格 / 11 个大刻度」，大刻度与数字逐级对齐。旧 touge 11 张备份在 `temp/baseline-backup-20261202-touge-ticks/` |
+| Time Attack 新增（2026-12-02 夜） | **113** | 新增 timeattack 9 张。彗星尾迹 + D2D 原生虚线环 + 三套红区着色；基准 332×297，默认右下。 |
+| 格阵 GRID-6 新增（2026-12-03） | **122** | 新增 gridarray 9 张。首款矩形长带；基准 598×240，默认 16:9 中下居中。旧 113 张备份在 `temp/baseline-backup-20261203-gridarray/`。**⚠️ 踩过一次坑**：`make_baseline.py` 若喂 `temp/verify-all`（里面躺着 8 个样式的历史截图）会把它们一起重拍——**必须只喂当前样式的临时目录**。 |
+
+> 张数对不上时先查 `judge.py` 的「缺失」计数：只跑一个样式时，其它样式的图当然
+> 「找不到」，那不是基准缺图。`--self-check` 才是拿基准跟自己比，它必须 104/104。

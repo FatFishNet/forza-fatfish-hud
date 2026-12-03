@@ -305,6 +305,10 @@ internal static class Program
             "ring" => 6,
             "driftchain" => 7,
             "neon" => 8,
+            "rally" => 9,
+            "touge" => 10,
+            "timeattack" or "attack" => 11,
+            "gridarray" or "grid" => 12,
             _ => 4,
         };
 

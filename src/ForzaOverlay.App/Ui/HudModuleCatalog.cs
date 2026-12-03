@@ -126,6 +126,50 @@ public static class HudModuleCatalog
         },
         new()
         {
+            Name = "行驶仪表 · Rally King",
+            BaseWidth = HudLayoutDefaults.RallyKingWidth,
+            BaseHeight = HudLayoutDefaults.RallyKingHeight,
+            AccentColor = "#FFFFB02E",
+            FillColor = "#33FFB02E",
+            IsVisible = static settings => settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.RallyKing,
+            Read = static profile => profile.RallyKingLayout,
+            Write = static (profile, layout) => profile.RallyKingLayout = layout,
+        },
+        new()
+        {
+            Name = "行驶仪表 · 峠道 JDM",
+            BaseWidth = HudLayoutDefaults.TougeJdmWidth,
+            BaseHeight = HudLayoutDefaults.TougeJdmHeight,
+            AccentColor = "#FFFF2F45",
+            FillColor = "#33FF2F45",
+            IsVisible = static settings => settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.TougeJdm,
+            Read = static profile => profile.TougeJdmLayout,
+            Write = static (profile, layout) => profile.TougeJdmLayout = layout,
+        },
+        new()
+        {
+            Name = "行驶仪表 · Time Attack",
+            BaseWidth = HudLayoutDefaults.TimeAttackWidth,
+            BaseHeight = HudLayoutDefaults.TimeAttackHeight,
+            AccentColor = "#FF4DFFE3",
+            FillColor = "#334DFFE3",
+            IsVisible = static settings => settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.TimeAttack,
+            Read = static profile => profile.TimeAttackLayout,
+            Write = static (profile, layout) => profile.TimeAttackLayout = layout,
+        },
+        new()
+        {
+            Name = "行驶仪表 · 格阵 GRID-6",
+            BaseWidth = HudLayoutDefaults.GridArrayWidth,
+            BaseHeight = HudLayoutDefaults.GridArrayHeight,
+            AccentColor = "#FFFF6A00",
+            FillColor = "#33FF6A00",
+            IsVisible = static settings => settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.GridArray,
+            Read = static profile => profile.GridArrayLayout,
+            Write = static (profile, layout) => profile.GridArrayLayout = layout,
+        },
+        new()
+        {
             Name = "轮胎与悬挂面板",
             BaseWidth = HudLayoutDefaults.TireWidth,
             BaseHeight = HudLayoutDefaults.TireHeight,

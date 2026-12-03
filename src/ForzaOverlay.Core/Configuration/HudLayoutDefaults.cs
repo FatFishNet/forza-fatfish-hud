@@ -50,6 +50,38 @@ public static class HudLayoutDefaults
     public const double TokyoNeonWidth = 302;
     public const double TokyoNeonHeight = 302;
 
+    /// <summary>Rally King 基准：内容包围盒 416×294 + 各边 5px 安全边距 = 426×304。</summary>
+    public const double RallyKingWidth = 426;
+    public const double RallyKingHeight = 304;
+
+    /// <summary>
+    /// 峠道 JDM 基准：内容包围盒 406.32×286 + 各边 5px 安全边距 → 416.32×296，向上取整 417×296。
+    /// 内容下界取增压读数（<c>by + BR + 13</c> 再下探半个字高），左界是左移后的增压小表。
+    /// </summary>
+    public const double TougeJdmWidth = 417;
+    public const double TougeJdmHeight = 296;
+
+    /// <summary>
+    /// Time Attack 基准：内容包围盒 **320×284.75**（彗星头辉光外扩 x[30,350]、
+    /// 虚线环下沿 y=302.75）+ 四边各 6px 向上取整 = **332×297**。
+    /// <para>
+    /// 用户要求「每边多给 5 像素留空」，但实测 5px 时右边缘会露出抗锯齿孤立像素，
+    /// 取 6px 完全吸收。
+    /// </para>
+    /// </summary>
+    public const double TimeAttackWidth = 332;
+    public const double TimeAttackHeight = 297;
+
+    /// <summary>
+    /// 格阵 GRID-6 基准：原型画布 760×315、内容包围盒 742×298，
+    /// 按用户要求**等比缩到高度 240** → 宽 742 × (240/297.9) = 597.9，向上取整 **598×240**。
+    /// <para>
+    /// ⚠️ 基准**不是原型画布 760×315** —— 照搬画布会像 Time Attack 那样把右侧内容裁掉。
+    /// </para>
+    /// </summary>
+    public const double GridArrayWidth = 598;
+    public const double GridArrayHeight = 240;
+
     public const double MinWidthRatio = 0.03;
     public const double MaxWidthRatio = 1.0;
 
@@ -157,12 +189,90 @@ public static class HudLayoutDefaults
     /// 与 ES(0.962) / 漂移锁链(0.969) / NFS19(0.974) 同档。
     /// </para>
     /// <para>
-    /// 本项目**只按 16:9 适配**（2026-12-01 用户拍板）；21:9 下会越界属已知情况，
-    /// 现有 8 个模块同样如此（实测 7/8 越界）。
+    /// 本项目**只按 16:9 适配**（2026-12-01 用户拍板，2026-12-02 再次确认）；
+    /// 21:9 下会越界属已知情况，现有 8 个模块同样如此（实测 7/8 越界）。
+    /// 见 <c>AGENTS.md</c> 红线「只对 16:9 负责」—— 其余比例档不修不测。
     /// </para>
     /// </summary>
     public static HudModuleLayout TokyoNeonDefault()
     {
         return new HudModuleLayout { X = 0.715, Y = 0.50, WidthRatio = 0.26 };
+    }
+
+    /// <summary>
+    /// Rally King 默认位置：**右下角**，宽比按 505/1920 ≈ 0.26 起步。
+    /// <para>
+    /// 2026-12-02 用户要求从小改到右下角（原来在左下角 0.03 / 0.66）。
+    /// 坐标与 <see cref="TougeJdmDefault"/> 同一档 0.70 / 0.64 —— 两者基准高宽比接近
+    /// （426×304 vs 417×296），下边缘都落在 0.968~0.970，不会贴底。
+    /// </para>
+    /// <para>
+    /// ⚠️ **Y 必须按公式倒推**（Y 只定位顶边，模块高度随宽度缩放）：
+    /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
+    /// = Y + 0.26 × 1.778 × (304/426) = Y + 0.3299（16:9）
+    /// 取 Y=0.64 → 下边缘 0.9699。
+    /// </para>
+    /// <para>
+    /// 只影响新建配置与从未存过该模块的档位；用户已保存的位置不受影响。
+    /// </para>
+    /// </summary>
+    public static HudModuleLayout RallyKingDefault()
+    {
+        return new HudModuleLayout { X = 0.70, Y = 0.64, WidthRatio = 0.26 };
+    }
+
+    /// <summary>
+    /// 峠道 JDM 默认位置：右下角，基准 417×296 同样取 WR=0.26，
+    /// 1920 宽下约 499px。
+    /// <para>
+    /// ⚠️ **Y 必须按公式倒推**（Y 只定位顶边，模块高度随宽度缩放）：
+    /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
+    /// = Y + 0.26 × 1.778 × (296/417) = Y + 0.3281（16:9）
+    /// 要下边缘 ≤ 1.0 → **Y ≤ 0.6719**。这里取 <b>0.64</b>，下边缘 0.9681，
+    /// 与漂移锁链(0.969) / Rally King(0.988) 同档。
+    /// </para>
+    /// </summary>
+    public static HudModuleLayout TougeJdmDefault()
+    {
+        return new HudModuleLayout { X = 0.70, Y = 0.64, WidthRatio = 0.26 };
+    }
+
+    /// <summary>
+    /// Time Attack 默认位置：**右下角**（2026-12-02 用户指定），基准 330×295。
+    /// <para>
+    /// X / WidthRatio 取 0.715 / 0.26 —— 与同样位于右下角的 **东京霓虹**（0.715 / 0.26）
+    /// 完全对齐，1920 宽下约 499px。
+    /// </para>
+    /// <para>
+    /// ⚠️ **Y 必须按公式倒推**（Y 只定位顶边，模块高度随宽度缩放）：
+    /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
+    /// = Y + 0.26 × 1.778 × (295/330) = Y + 0.4130（16:9）
+    /// 要下边缘 ≤ 1.0 → Y ≤ 0.5870。这里取 **0.55**，下边缘 0.9630，
+    /// 与东京霓虹(0.962) / ES(0.962) / 峠道 JDM(0.968) 同档。
+    /// </para>
+    /// </summary>
+    public static HudModuleLayout TimeAttackDefault()
+    {
+        return new HudModuleLayout { X = 0.715, Y = 0.55, WidthRatio = 0.26 };
+    }
+
+    /// <summary>
+    /// 格阵 GRID-6 默认位置：**16:9 中下方居中**（2026-12-03 用户指定），基准 598×240。
+    /// <para>
+    /// X 由「居中」直接推出：<c>X = (1 − WR) / 2</c> = (1 − 0.40) / 2 = **0.30**。
+    /// </para>
+    /// <para>
+    /// ⚠️ **Y 必须按公式倒推**（Y 只定位顶边，模块高度随宽度缩放）：
+    /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
+    /// = Y + 0.40 × 1.778 × (240/598) = Y + 0.2855（16:9）
+    /// 要下边缘 0.97 → Y = **0.6856**，与 NFS19(0.974) / 咬地鲨(0.971) 同档。
+    /// </para>
+    /// <para>
+    /// 1920 宽下约 768×307px，占屏高 28.4%。这是全项目最宽的一款（第二是 SHIFT TREE 820 基准但只开 0.3996）。
+    /// </para>
+    /// </summary>
+    public static HudModuleLayout GridArrayDefault()
+    {
+        return new HudModuleLayout { X = 0.30, Y = 0.6856, WidthRatio = 0.40 };
     }
 }

@@ -142,8 +142,8 @@ RGB 纯白黑为主，彩色只用于**数据本身**（条、指针、胎温）
 - 每种画面比例（16:9、21:9、32:9、48:9、16:10、自定义）各存一套布局
 - 绘制时以**游戏客户区**为基准：`scale = WidthRatio × 客户区宽 / 基准宽`，并加上客户区左上角偏移
 
-当前模块：行驶仪表 · 经典 820×150、GHOST LADDER 420×238、SHIFT TREE 820×320、仿NFS19 601×416、咬地鲨 1054×722、ES 500×500、极简弧环 312×330、漂移锁链 304×289、轮胎与悬挂 220×212、HUD 渲染资源占用 200×140。
-八种仪表样式由设置项 `InstrumentStyle` 八选一（经典 / GHOST LADDER / SHIFT TREE / 仿NFS19 / 咬地鲨 / ES / 极简弧环 / 漂移锁链），各自独立保存布局。
+当前模块：行驶仪表 · 经典 820×150、GHOST LADDER 420×238、SHIFT TREE 820×320、仿NFS19 601×416、咬地鲨 1054×722、ES 500×500、极简弧环 312×330、漂移锁链 304×289、东京霓虹 302×302、Rally King 426×304、峠道 JDM 417×296、Time Attack 332×297、格阵 GRID-6 598×240、轮胎与悬挂 220×212、HUD 渲染资源占用 200×140。
+十三种仪表样式由设置项 `InstrumentStyle` 十三选一（经典 / GHOST LADDER / SHIFT TREE / 仿NFS19 / 咬地鲨 / ES / 极简弧环 / 漂移锁链 / 东京霓虹 / Rally King / 峠道 JDM / Time Attack / 格阵 GRID-6），各自独立保存布局。
 
 ---
 
@@ -158,6 +158,12 @@ RGB 纯白黑为主，彩色只用于**数据本身**（条、指针、胎温）
 | 行驶仪表 · 咬地鲨 | `AltezzaScene.Draw` | 1054 × 722 | `AltezzaLayout` | 开 |
 | 行驶仪表 · ES | `EsScene.Draw` | 500 × 500 | `EsLayout` | 开 |
 | 行驶仪表 · 极简弧环 | `RingScene.Draw` | 312 × 330 | `RingLayout` | 开 |
+| 行驶仪表 · 漂移锁链 | `DriftChainScene.Draw` | 304 × 289 | `DriftChainLayout` | 开 |
+| 行驶仪表 · 东京霓虹 | `TokyoNeonScene.Draw` | 302 × 302 | `TokyoNeonLayout` | 开 |
+| 行驶仪表 · Rally King | `RallyKingScene.Draw` | 426 × 304 | `RallyKingLayout` | 开 |
+| 行驶仪表 · 峠道 JDM | `TougeJdmScene.Draw` | 417 × 296 | `TougeJdmLayout` | 开 |
+| 行驶仪表 · Time Attack | `TimeAttackScene.Draw` | 332 × 297 | `TimeAttackLayout` | 开 |
+| 行驶仪表 · 格阵 GRID-6 | `GridArrayScene.Draw` | 598 × 240 | `GridArrayLayout` | 开 |
 | 轮胎与悬挂面板 | `DrawTirePanel` | 220 × 212 | `TireLayout` | 开 |
 | HUD 渲染资源占用 | `DrawPerfPanel` | 200 × 140 | `PerfLayout` | 关 |
 
@@ -165,7 +171,12 @@ RGB 纯白黑为主，彩色只用于**数据本身**（条、指针、胎温）
 
 ## 5. 新增一个 HUD 模块
 
-五处改动，缺一不可。
+**八处改动，缺一不可。** 前三项是「登记」，④⑤ 是「绘制与开关」，
+⑥⑦ 按需（用自定义字体 / 带转速条才做），**⑧ 只在新增「仪表样式」时才有**——
+普通模块（轮胎、资源占用这类独立面板）跳过 ⑧。
+
+> 漏 ⑧ 的后果最阴：枚举、绘制、Catalog 全接好、`verify` 全过，
+> 但用户在设置下拉里**根本找不到**新样式，而且**不报错**。2026-12-02 做 Rally King 就是这么漏的。
 
 ### ① 配置模型
 
@@ -263,6 +274,91 @@ System.Windows.Media.Color color = RpmColorScale.At(ratio, baseColor);
 - **例外**：SHIFT TREE 的转速弧按设计稿固定三段（< 73.3% 青、73.3%~86.7% 黄、≥ 86.7% 红）
 - **例外**：仿NFS19 使用设计稿自带配色（刻度 `#C4EDFF`、红区 `#FF3A2F`、字形 `#BDE8FF`、指针热渐变），**不接 `RpmColorScale`**——该面板整体按参考图还原，属于独立视觉体系
 - **例外**：咬地鲨按实车三色制（奶油白 `#EBD2B2` / 金 `#D5AD4A` / 红 `#D91A24`），红色只用于指针与转速红区，同样**不接 `RpmColorScale`**
+
+### ⑧ 样式下拉注册（新增**仪表样式**时，普通模块不需要）
+
+> ⚠️ **这一步最容易漏，而且漏了不报错。** 2026-12-02 做 Rally King 时就漏了：
+> 枚举、绘制、Catalog、HudScene 全接好了，`verify` 也 11 用例全过，
+> 但用户打开设置**在下拉里找不到新样式** —— 因为下拉选项是**硬编码的另一套映射**，
+> 和 `HudInstrumentStyle` 枚举完全独立，编译器不会帮你发现两者不同步。
+
+`App/Ui/SettingsWindow.xaml.cs` 里有**三处**必须同时改，缺任何一个都会坏：
+
+| 位置 | 改什么 | 漏了的后果 |
+|---|---|---|
+| 构造函数里的 `styleOptions` 数组 | 尾部追加样式显示名 | 下拉里看不到 |
+| `InstrumentStyleCombo.SelectedIndex = ... switch` | 加 `HudInstrumentStyle.Xxx => N` | 选了之后重开设置显示成「经典」 |
+| `_settings.InstrumentStyle = ... switch` | 加 `N => HudInstrumentStyle.Xxx` | 选了存不进去，重启就丢 |
+
+```csharp
+// ① 选项数组（顺序必须与枚举数值严格对应，索引即枚举值）
+string[] styleOptions = [..., "东京霓虹", "Rally King"];
+InstrumentStyleCombo.ItemsSource = styleOptions;
+
+// ② 加载：枚举 → 索引
+InstrumentStyleCombo.SelectedIndex = _settings.InstrumentStyle switch
+{
+    ...
+    HudInstrumentStyle.RallyKing => 9,
+    _ => 0,
+};
+
+// ③ 保存：索引 → 枚举
+_settings.InstrumentStyle = InstrumentStyleCombo.SelectedIndex switch
+{
+    ...
+    9 => HudInstrumentStyle.RallyKing,
+    _ => HudInstrumentStyle.Classic,
+};
+```
+
+**自检方法（改完必跑）**：三个数组/映射的条数必须满足
+`styleOptions.Length == 枚举最大值 + 1`，且每个非零枚举值 `N` 都同时出现在 ② 和 ③ 里。
+实测脚本见下方「样式下拉一致性自检」。
+
+**另外两处**：`HudModuleCatalog` 加条目（否则布局编辑器里没有拖拽框）、
+`verify/VerifyScenarios.cs` 加用例集（否则跑不了该样式的验证）。
+
+### 样式下拉一致性自检
+
+改完 UI 后跑这个，能一次性查出三种错位（选项缺失 / 加载映射错 / 保存映射错）。
+把它存成 `temp/check_style_ui.py` 再跑，**不要塞进 `-c` 里**（引号转义会出错）：
+
+```python
+# temp/check_style_ui.py
+import re
+
+src = open('src/ForzaOverlay.Core/Configuration/HudInstrumentStyle.cs', encoding='utf-8').read()
+enums = {n: int(v) for n, v in re.findall(r'(\w+)\s*=\s*(\d+)\s*,', src)}
+
+s2 = open('src/ForzaOverlay.App/Ui/SettingsWindow.xaml.cs', encoding='utf-8').read()
+opts = re.findall(r'"([^"]+)"', re.search(r'styleOptions = \[(.*?)\];', s2, re.S).group(1))
+load = {n: int(i) for n, i in re.findall(r'HudInstrumentStyle\.(\w+) => (\d+)', s2)}
+save = {int(i): n for i, n in re.findall(r'(\d+) => HudInstrumentStyle\.(\w+)', s2)}
+
+print('选项 %d 个，枚举 0~%d' % (len(opts), max(enums.values())))
+ok = True
+for n, v in sorted(enums.items(), key=lambda x: x[1]):
+    if v == 0:
+        continue
+    if load.get(n) != v:
+        print('  X 加载映射 %s: 期望 %d，实际 %s' % (n, v, load.get(n)))
+        ok = False
+    if save.get(v) != n:
+        print('  X 保存映射 索引%d: 期望 %s，实际 %s' % (v, n, save.get(v)))
+        ok = False
+    if v >= len(opts):
+        print('  X 缺选项: 索引 %d 超出 %d 个选项' % (v, len(opts)))
+        ok = False
+if len(opts) != max(enums.values()) + 1:
+    print('  X 选项数 %d 与枚举 %d 不匹配' % (len(opts), max(enums.values()) + 1))
+    ok = False
+print('  全部对齐 OK' if ok else '  有错位 FAIL')
+```
+
+```powershell
+& $py temp\check_style_ui.py
+```
 
 ---
 
@@ -766,6 +862,175 @@ if (!complete) geometry.Dispose();                        // 缓存的留着，�
 
 ---
 
+## 5.6 东京霓虹（FH6 风格）
+
+原型 `temp/东京霓虹.html`。**全项目唯一带不透明底色的仪表**，也是绘制密度最高的一个。
+
+### 基准与坐标
+
+| 项 | 值 |
+|---|---|
+| 原型画布 | 380 × 380 |
+| 圆心 | (190, 176) |
+| 外环半径 | 146 |
+| 图形包围盒 | 292 × 292 |
+| **对外基准** | **302 × 302**（四边各 5px） |
+| ContentShift | (-39, -25) → 圆心落在 (151, 151) |
+| 盘内底色 alpha | **0.7**（`DiscBaseAlpha`，2026-12-01 用户拍板） |
+
+### 盘内背景是三层叠加，顺序不能乱
+
+1. 底色 `FillEllipse`（`#07080d` + alpha 0.7）
+2. 品红径向渐变底光（缓存为 `_glowBrush`）
+3. 城市剪影（每 2px 一列裁进圆内）+ 窗光 + 扫描线（每 4px 一条）
+
+**这三层每帧像素完全一致**（楼群由固定种子 `20261125u` 生成）。曾试过烘焙成位图，
+实测每帧 220 次 `FillRectangle` → 1 次 `DrawBitmap`，但 draw 中位数只降 0.1ms、
+GPU 反而升 0.09%、显存 +3MB，**已回退**。教训见 `agent_docs/lessons/rendering.md`。
+
+### 已实测无收益的两个优化方向
+
+| 方向 | 实测结果 |
+|---|---|
+| 背景烘焙成位图 | draw 2.05 → 1.72ms（p50 只 −0.1），GPU +0.09%，显存 +3MB |
+| 弧几何缓存（角度量化） | draw p50/p95 完全不变，CPU 反升；且 0.5° 量化 = 14.8rpm 死区会吞掉转速变化 |
+
+---
+
+## 5.7 Rally King（FH5 越野拉力）
+
+原型 `temp/Rally King.html`（2026-11-25 从「越野拉力」改名）。2026-12-02 接入。
+
+### 基准与坐标
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| 原型画布 | 460 × 380 | 含 `PAD=80`，见下 |
+| 圆心 | (190 + **80**, 176) | **必须加 PAD** |
+| 主环半径 | 144 | 28 段琥珀分段环画在这上面 |
+| 图形包围盒 | 416 × 294 | 见下方「别从截图量」 |
+| **对外基准** | **426 × 304** | 包围盒 + 四边 5px |
+| ContentShift | (0.3, -20.5) | 圆心落在 (270.3, 155.5) |
+
+### ⚠️ 两个必须记住的坑
+
+**① `PAD = 80` 不能漏。** 原型绘制函数内部用 380×380 原始坐标，
+渲染时整体 `translate(PAD, 0)` 右移 —— 因为增压小表左移后出了原画布。
+漏掉这 80px 的表现是：**主盘跑到画布左上角、增压小表直接消失**。
+
+**② 别从渲染截图量包围盒。** 页面背景是渐变暗色，按 `lum>25` 取「内容」
+会把背景边缘也算进去，实测得 504×355 的假值。真实内容只有 416×294。
+按公式算：分段环外沿 `R + 线宽/2 = 144 + 6.5 = 150.5`，
+左侧增压表圆心 `190 + cos(135°)×186 - 80 + 80 = 58.5`（半径 52.8 → 左边界 4.7）。
+
+### 视觉规格
+
+| 元素 | 参数 |
+|---|---|
+| 分段环 | 28 段、线宽 13、每段两端 `0.012 rad` 间隙、琥珀 `#ffb02e` |
+| 填充方式 | **百分比连续**：`segFill = clamp((f - i/N) × N, 0, 1)`，每段画到被覆盖的比例 |
+| 红区段 | **跟着学习红区走**：红区起点落在哪段就把该段劈成「前半琥珀 + 后半 `#ff4d4d`」，与刻度/数字/爆闪同阈值（2026-12-02 改，原为写死末 5 段） |
+| 红区爆闪 | **每秒 4 次**，从 `redlineRatio + (1-redlineRatio) × 25%` 开始 |
+| 中央盘 | R=84、`#14161d`、**alpha 0.40**、4 颗螺栓（R=70、半径 3、45° 起每 90° 一颗） |
+| 增压小表盘 | R=52.8、`#101218`、**alpha 0.40**（与中央盘同一个 `FaceAlpha` 常量） |
+| 刻度数字 | **落在红区比例内的数字转红**（按 `redlineRatio` 动态判断，不是写死 9） |
+| 速度值 | **定宽逐位 + 视觉居中**（格宽固定不挤，锚点跟着实际位数走） |
+| 档位 | 74px 琥珀、0→「N」、-1→「R」、11→沿用上一档 |
+| 增压小表 | R=52.8、量程 **-1.0 ~ 3.0 bar**、0 bar 在 25% 处 |
+| 增压读数 | **`+0.90 bar`** —— 恒两位小数、正数带 `+`、字符数恒为 5 |
+| 增压读数排字 | **`HudDraw.BuildSignedCells` + `HudDraw.FixedCells`**（项目现成方案） |
+| 增压读数对齐 | **「数值 + bar」整体居中于小表圆心 `bx`**，不是只让数值居中 |
+
+### 盘面不透明度为什么是 0.40
+
+2026-12-02 用户两次反馈：原型完全不透明 → 先降到 0.65 → 再降到 **0.40**。
+中央盘与增压小表**共用同一个 `FaceAlpha` 常量**（用户要求一起调）。
+实测 alpha = 102/255 = 0.40×255。
+
+### 三个反复踩过的实现坑（都发生在 2026-12-02）
+
+**① 螺栓圆点坐标被加了两次 → 整个跑出画布。**
+`_bolts[i] = PointOn(BoltR, ...)` 返回的**已经是绝对坐标**（`PointOn` 内部加了 `Cx/Cy`），
+绘制时写成 `new Vector2(Cx + bolt.X, Cy + bolt.Y)` 就等于加两次，四颗螺栓被推到 (590,360)，
+落在 426×304 画布外 —— 肉眼表现就是「背景里没有那四个小圆点」。
+**正确做法**：直接用 `new Ellipse(bolt, BoltDotR, BoltDotR)`。
+
+**② 定宽排字不能直接拿 `MeasureAdvance` 当步进。**
+它是「字符 + 两侧留白」，逐格居中后留白变成可见空隙，`+0.90` 会被画成 `+ 0 . 9 0`。
+而且**速度字号 38px 与增压字号 15.4px 必须各量各的**，混用后增压读数会被摊得极散。
+
+**③ `CenteredText` 的矩形宽度给太窄会把字形裁掉。**
+矩形是 `DrawText` 的布局矩形，给正好格宽会让 38px 的字整个消失（实测速度数字一度完全不见）。
+格宽只决定字符间距，矩形要给足（取 `cellWidth * 2~3`）。
+
+### 增量绘制时的取舍结论
+
+- **速度**：定宽逐位 + **视觉居中**。格宽固定（数字不挤），锚点跟着实际位数走（1 位也居中）。
+  实测 8 / 39 / 320 的墨迹中心都是 **270**。
+- **增压**：**必须用 `HudDraw.BuildSignedCells` + `FixedCells`**，不要手搓。
+  符号格 / 数字格 / 小数点格各用自己的实测宽度，总宽恒定、字距均匀。
+
+### 增压读数对齐：整体居中，不是数值居中
+
+`+1.20 bar` 是**一个整体**，要对齐的是「数值 + 单位」这一整行的中心，不是数值自己。
+
+2026-12-02 用户指出这一点时，我的实现是「数值居中于 `bx`，`bar` 贴在数值右边」——
+结果整行重心明显偏右。正确算法：
+
+```csharp
+float valueWidth = _boostCells.Sum();
+float unitWidth  = HudDraw.MeasureAdvance(_dwrite, _boostValueFormat, "bar");
+float groupWidth = valueWidth + UnitGap + unitWidth;
+float groupLeft  = bx - (groupWidth / 2f);   // 整体左缘
+
+// 数值：以「整体内的数值段中心」为锚
+HudDraw.FixedCells(..., groupLeft + valueWidth / 2f, ...);
+
+// 单位：紧接数值右缘，同在整体内
+HudDraw.Text(..., groupLeft + valueWidth + UnitGap, ...);
+```
+
+**判定方法**：画一条过 `bx` 的竖线，整行文字应被它平分。实测三组取值中心 59.3~61.0、圆心 58.8，偏差 ≤2px。
+
+### 增压读数排字：三次返工的完整教训
+
+| 尝试 | 结果 |
+|---|---|
+| ① 整串 `DrawText` | `-0.76`(56px) 与 `+0.00`(60px) 宽度不同，整块左右浮动 |
+| ② 逐位 + 0.62 缩小系数 | 步进压太窄，字符挤成一坨（`+ 0 . 0 0`） |
+| ③ 逐位 + 统一格宽 | 小数点很窄却占满数字格，出现 `+0. 00` 的空隙 |
+| ④ **`BuildSignedCells` + `FixedCells`** | ✅ 总宽恒定 + 字距均匀，一次到位 |
+
+**教训：项目里已有现成方案时，别在具体仪表里手搓一遍。**
+`HudDraw.BuildSignedCells` 就是 2026-11-26 为增压读数专门写的，极简弧环 / 漂移锁链 / GHOST / 经典仪表全都在用。
+
+### 动画策略
+
+**仪表以外的动画一律不要**（2026-12-02 用户要求：「纯属浪费性能」）。
+原型里的泥点（16 个）与扬尘粒子（10 个，随车速升起）**只保留静态泥点**，扬尘整段删除。
+唯一保留的时间驱动是红区爆闪，且它是**离散闪烁**（`BlinkPhase % 2 >= 1`）不是插值。
+
+### 量程与红区
+
+与其它单表盘一致：量程按千转向上取整夹 4~16，红区用 `ShiftPointLearner` 学习值。
+**段色范围也跟红区走**（2026-12-02 改）：红区起点落在哪段就把该段劈开，与刻度线、刻度数字、爆闪触发点四条线索同一阈值。
+原实现写死末 5 段（`i ≥ 23`），那是配原型死量程 9000 的，量程自适应后会比实际红区早约 340 转点亮
+（用户实测：「Rally King 的红区会比其他带刻度的仪表提前点亮」）。
+
+### 实测核对（2026-12-02）
+
+| 项 | 实测 | 设计值 |
+|---|---|---|
+| 主环半径 | 143.1 | 144 |
+| 盘面半径 | 82~83 | 84 |
+| 增压表圆心 | (58.0, 221.0) | (58.8, 221.0) |
+| 四边内容余量 | 5 / 5 / 5 / 7 | 5（安全边距） |
+
+推进环**从零位起长**：真空向左（灰 `#8a93a8`）、正压向右（琥珀）。
+颜色本身表达正负压，是状态语义而不是换配色。
+
+---
+
 ## 6. 停用一个模块
 
 不要直接删，注释保留并标注原因：
@@ -797,6 +1062,24 @@ if (!complete) geometry.Dispose();                        // 缓存的留着，�
 | GPU | < 2% |
 | 显存 | < 100 MB |
 | 内存 | < 300 MB（实测通常 < 200 MB） |
+| **draw p50** | **< 2.5ms**（见下表参照） |
+
+**draw 的实测参照**（2026-12-02，RX 6750 GRE / 12 核 / 60Hz / 30s / 同机同口径）：
+
+| 样式 | CPU 均 | GPU 均 | draw 均 | draw p50 | 显存 |
+|---|---|---|---|---|---|
+| `rally`（设计密度最低） | 0.66% | 0.88% | 0.84ms | **0.90** | 38MB |
+| `ring` | 1.05% | 0.83% | 0.94ms | **0.80** | 45MB |
+| `driftchain` | 1.08% | 0.77% | 1.12ms | **0.90** | 45MB |
+| `neon`（设计密度最高） | 1.27% | 1.06% | 2.05ms | **1.90** | 46MB |
+
+> 这是**同一台机器上的相对参照**，换硬件绝对值整体平移。拿它判断的是**倍率**，
+> 不是「超过 X ms 就算失败」。新仪表 draw p50 超过最快样式 3 倍时，
+> 报告里必须写清原因（设计密度高？图元多？还是实现有浪费？）。
+
+⚠️ **`verify` 报「通过」不等于性能合格**：它只判有没有泄漏。
+数据一直在 `app-work/logs/perf/*.csv` 里，缺的一直是「读出来写进报告」这一步
+（2026-12-02 补进流程，详见 `agent_docs/lessons/workflow.md` §①-a）。
 
 实现约束：
 
@@ -804,6 +1087,8 @@ if (!complete) geometry.Dispose();                        // 缓存的留着，�
 - 隐藏状态不绘制，仅 `IdleTick` 读包
 - 「以发包为准」模式只在有新包时绘制
 - 静态内容（外圈/轨道/红区/资源面板文字）不每帧重建
+- **逐段渐变的弧**（漂移锁链 48 段）必须缓存完整段几何，只有末段现建 ——
+  每帧新建 48 个 `ID2D1PathGeometry` 会把工作集抬高 73.6MB（详见 §5.5）
 
 ---
 
