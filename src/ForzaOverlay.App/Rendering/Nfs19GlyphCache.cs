@@ -9,8 +9,10 @@ namespace ForzaOverlay.App.Rendering;
 /// 几何与字形全部来自最终版原型 <c>temp/panel-speedo-nfs19</c>，坐标按原型画布 640×479 书写。
 /// 字形是手绘 SVG 路径（描边中心线），不是字体：运行时解析成几何后缓存，用 DrawGeometry 描边。
 /// </summary>
-internal sealed class Nfs19GlyphCache
+internal sealed class Nfs19GlyphCache : IDisposable
 {
+    private bool _disposed;
+
     /// <summary>刻度标签字形（dialGlyphs），字箱 20×16。</summary>
     private static readonly Dictionary<char, string> DialGlyphPaths = new()
     {
@@ -343,5 +345,45 @@ internal sealed class Nfs19GlyphCache
             NumberStyles.Float,
             CultureInfo.InvariantCulture,
             out value);
+    }
+
+    internal void InvalidateDeviceResources()
+    {
+        foreach (ID2D1PathGeometry? geometry in _dialGeometryCache.Values)
+        {
+            geometry?.Dispose();
+        }
+
+        _dialGeometryCache.Clear();
+
+        foreach (ID2D1PathGeometry? geometry in _segmentGeometryCache.Values)
+        {
+            geometry?.Dispose();
+        }
+
+        _segmentGeometryCache.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (ID2D1PathGeometry? geometry in _dialGeometryCache.Values)
+        {
+            geometry?.Dispose();
+        }
+
+        _dialGeometryCache.Clear();
+
+        foreach (ID2D1PathGeometry? geometry in _segmentGeometryCache.Values)
+        {
+            geometry?.Dispose();
+        }
+
+        _segmentGeometryCache.Clear();
+        _disposed = true;
     }
 }

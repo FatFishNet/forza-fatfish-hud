@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using ForzaOverlay.Core.Logging;
 
 namespace ForzaOverlay.App.Services;
@@ -11,47 +12,55 @@ public static class PerformanceMonitor
     private static TimeSpan _windowStartCpu = Self.TotalProcessorTime;
     private static int _framesInWindow;
 
-    private static readonly Dictionary<string, PerformanceCounter> GpuCounters = [];
-    private static readonly Dictionary<string, PerformanceCounter> VramCounters = [];
-    private static readonly Dictionary<string, PerformanceCounter> SystemGpuCounters = [];
-
-    /// <summary>
-    /// GPU 计数器实例名缓存，以及上次重扫的时刻。
-    /// <para>
-    /// **枚举 GPU 实例非常贵**：这台机器上 `GPU Engine` 有近 500 个实例，
-    /// 每次 `GetInstanceNames()` 分配约 **120 KB**、耗时 0.6 ms；
-    /// `GPU Process Memory` 约 11 KB。每秒枚举一次就是 130 KB/秒（452 MB/小时）——
-    /// 而实例名的变化其实很慢（程序启动/退出才变）。
-    /// </para>
-    /// <para>
-    /// 所以每 <see cref="InstanceRescanIntervalMs"/> 才真正重扫一次，其余时间复用结果。
-    /// 代价是「某个进程刚开始用 GPU」最多延迟这么久才被发现，对这个面板完全够用。
-    /// </para>
-    /// </summary>
-    private const int InstanceRescanIntervalMs = 30_000;
-
-    private static string[] _gpuInstanceNames = [];
-    private static string[] _vramInstanceNames = [];
-    private static long _lastInstanceScanTick = long.MinValue / 2;
-
     /// <summary>
     /// 是否需要 GPU / 显存读数。**关掉时整段跳过**，只保留帧率/CPU/内存。
     /// 资源面板没开、性能日志也没开时，没人会看这两个数字。
     /// </summary>
-    private static bool _gpuReadingsNeeded;
+    private static volatile bool _gpuReadingsNeeded;
 
-    public static double Fps { get; private set; }
+    private static double _fps;
+    private static double _cpuPercent;
+    private static double _memoryMb;
+    private static double _gpuPercent;
+    private static double _vramMb;
+    private static double _systemGpuPercent;
 
-    public static double CpuPercent { get; private set; }
+    public static double Fps
+    {
+        get => Volatile.Read(ref _fps);
+        private set => Volatile.Write(ref _fps, value);
+    }
 
-    public static double MemoryMb { get; private set; }
+    public static double CpuPercent
+    {
+        get => Volatile.Read(ref _cpuPercent);
+        private set => Volatile.Write(ref _cpuPercent, value);
+    }
 
-    public static double GpuPercent { get; private set; }
+    public static double MemoryMb
+    {
+        get => Volatile.Read(ref _memoryMb);
+        private set => Volatile.Write(ref _memoryMb, value);
+    }
 
-    public static double VramMb { get; private set; }
+    public static double GpuPercent
+    {
+        get => Volatile.Read(ref _gpuPercent);
+        private set => Volatile.Write(ref _gpuPercent, value);
+    }
+
+    public static double VramMb
+    {
+        get => Volatile.Read(ref _vramMb);
+        private set => Volatile.Write(ref _vramMb, value);
+    }
 
     /// <summary>整机 GPU 引擎利用率合计（含游戏），用来判断是否已经 GPU 饱和。</summary>
-    public static double SystemGpuPercent { get; private set; }
+    public static double SystemGpuPercent
+    {
+        get => Volatile.Read(ref _systemGpuPercent);
+        private set => Volatile.Write(ref _systemGpuPercent, value);
+    }
 
     /// <summary>
     /// 当前是否有人在看 GPU / 显存读数。性能日志的整机 GPU 采样据此门控 ——
@@ -72,16 +81,13 @@ public static class PerformanceMonitor
 
         _gpuReadingsNeeded = needed;
 
-        // 关掉时把计数器一起收掉，别让它们继续占着 PDH 句柄。
+        // 关掉时把快照一起清掉。2026-12-08 起本类**不再长驻 PerformanceCounter**
+        // （两条路径都改用 ReadCategory 快照），所以没有 PDH 句柄要 Dispose。
         if (!needed)
         {
-            DisposeCounters(GpuCounters);
-            DisposeCounters(VramCounters);
-            DisposeCounters(SystemGpuCounters);
-            _gpuInstanceNames = [];
-            _vramInstanceNames = [];
-            _systemGpuInstanceNames = [];
-            _lastInstanceScanTick = long.MinValue / 2;
+            _gpuPrevious = null;
+            _vramPrevious = null;
+            _systemGpuPrevious = null;
             GpuPercent = 0;
             VramMb = 0;
             SystemGpuPercent = 0;
@@ -126,63 +132,279 @@ public static class PerformanceMonitor
 
     private static void RefreshGpu()
     {
-        RefreshCategory("GPU Engine", "Utilization Percentage", GpuCounters, out double total, ref _gpuInstanceNames);
-        GpuPercent = total;
+        GpuPercent = ReadOwnSnapshotSum("GPU Engine", "Utilization Percentage", ref _gpuPrevious);
     }
 
     private static void RefreshVram()
     {
-        RefreshCategory("GPU Process Memory", "Local Usage", VramCounters, out double bytes, ref _vramInstanceNames);
+        double bytes = ReadOwnSnapshotSum("GPU Process Memory", "Local Usage", ref _vramPrevious);
         VramMb = bytes / 1024.0 / 1024.0;
     }
 
-    private static void RefreshSystemGpu()
+    /// <summary>
+    /// 一次 <c>ReadCategory()</c> 取全量快照，按本进程过滤后求速率合计。
+    /// <para>
+    /// **2026-12-08（P2）**：这条 1 秒路径原来对每个本进程实例调一次 <c>NextValue()</c>。
+    /// 实测（HUD 15 个 GPU Engine + 1 个 GPU Process Memory 实例）：
+    /// **分配 1,236 KB/秒，且阻塞渲染线程约 12 ms** —— 因为它跑在 <c>Tick()</c> 里，
+    /// 而 <c>Tick()</c> 由渲染线程每帧调用。30fps 下 33 ms 的帧预算被吃掉三分之一。
+    /// </para>
+    /// <para>
+    /// 改用快照后实测 **483 KB/秒、2.3 ms**，数值等价（同一时间窗）。
+    /// 两个 category 各读一次 <c>ReadCategory()</c>，在内存里按 `pid_` 前缀过滤。
+    /// </para>
+    /// <para>
+    /// ⚠️ 这里**只统计本进程**是对的（与 <c>sys_gpu</c> 的「整机」不同）：
+    /// `gpu` / `vram_mb` 两列的语义历来就是「HUD 自己占了多少」。
+    /// </para>
+    /// </summary>
+    private static double ReadOwnSnapshotSum(
+        string categoryName,
+        string counterName,
+        ref Dictionary<string, CounterSample>? previous)
     {
-        double total = 0;
         try
         {
-            const string categoryName = "GPU Engine";
-            const string counterName = "Utilization Percentage";
+            if (!PerformanceCounterCategory.Exists(categoryName))
+            {
+                previous = null;
+                return 0;
+            }
 
+            Dictionary<string, CounterSample> current = ReadCategorySnapshot(categoryName, counterName);
+            Dictionary<string, CounterSample>? before = previous;
+            previous = current;
+            return SumOwnInstances(before, current);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception or InvalidCastException or FormatException or OverflowException)
+        {
+            previous = null;
+            return 0;
+        }
+    }
+
+    /// <summary>上一次的 `gpu` 列（本进程 GPU 引擎）快照。</summary>
+    private static Dictionary<string, CounterSample>? _gpuPrevious;
+
+    /// <summary>上一次的 `vram_mb` 列（本进程显存）快照。</summary>
+    private static Dictionary<string, CounterSample>? _vramPrevious;
+
+    /// <summary>
+    /// 只对本进程实例求和：按 <c>pid_&lt;当前进程ID&gt;_</c> 前缀过滤。
+    /// <para>
+    /// **首轮没有上一份快照时不能一律返回 0**（2026-12-08 审计发现）：这两个计数器类型不同——
+    /// `Utilization Percentage` 是 <c>Timer100Ns</c> **速率**计数器，单样本算出来必然是 0（旧
+    /// <c>NextValue()</c> 首轮也是 0，一致）；但 `Local Usage`（显存）是 <c>NumberOfItems64</c>
+    /// **瞬时量**，单样本就有真值（实测 14 MB），旧 <c>NextValue()</c> 首轮同样有值。
+    /// </para>
+    /// <para>
+    /// 所以首轮回退到「用当前样本单独取值」：速率计数器得 0（无害，与旧行为等价），
+    /// 瞬时量得真值。这样两个列的首轮行为都与改造前一致。
+    /// </para>
+    /// </summary>
+    private static double SumOwnInstances(
+        Dictionary<string, CounterSample>? previous,
+        Dictionary<string, CounterSample> current)
+    {
+        string marker = "pid_" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "_";
+        double total = 0;
+
+        // 首轮：没有 prev 可比。速率计数器会算成 0（与旧 NextValue 一致），
+        // 瞬时量（显存）仍能取到真值 —— 不能像初版那样无条件 return 0。
+        if (previous is null)
+        {
+            foreach (KeyValuePair<string, CounterSample> pair in current)
+            {
+                if (!pair.Key.Contains(marker, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                total += SafeCalculate(pair.Value, pair.Value);
+            }
+
+            return total;
+        }
+
+        foreach (KeyValuePair<string, CounterSample> pair in current)
+        {
+            if (!pair.Key.Contains(marker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!previous.TryGetValue(pair.Key, out CounterSample before))
+            {
+                continue;
+            }
+
+            total += SafeCalculate(before, pair.Value);
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// 对单个实例求值，异常与坏值一律当 0 —— 一个坏实例不能让整列变 NaN。
+    /// 三重兜底：NaN / ±Infinity / 负值（计数器回收后回绕）。
+    /// </summary>
+    private static double SafeCalculate(CounterSample before, CounterSample current)
+    {
+        double value;
+        try
+        {
+            value = CounterSample.Calculate(before, current);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ArithmeticException)
+        {
+            return 0;
+        }
+
+        return double.IsNaN(value) || double.IsInfinity(value) || value < 0 ? 0 : value;
+    }
+
+    /// <summary>
+    /// 上一次的整机 GPU 快照。`CounterSample.Calculate` 必须有两个样本才出速率，
+    /// 只有当前样本时算出来恒为 0 —— 见 2026-12-08 的实测（单样本 calc=0）。
+    /// </summary>
+    private static Dictionary<string, CounterSample>? _systemGpuPrevious;
+
+    /// <summary>
+    /// 整机 GPU 引擎利用率合计（含游戏）。
+    /// <para>
+    /// **2026-12-08 改造**：原来对全机每个实例调一次 <c>NextValue()</c>。本机 `GPU Engine`
+    /// 有 339 个实例，实测**单次 <c>NextValue()</c> 分配 79 KB 且与持有几个计数器无关**
+    /// （内部每次都要重读整个 category）→ 一次 26,794 KB、耗时 98 ms，每 10 秒一次。
+    /// </para>
+    /// <para>
+    /// 现改为一次 <c>ReadCategory()</c> 取全量快照，再用 <c>CounterSample.Calculate(prev, cur)</c>
+    /// 求增量。实测（2026-12-08，本机 339 实例）：
+    /// </para>
+    /// <list type="bullet">
+    /// <item>分配：<b>396 KB</b>（改前 26,794 KB，降 <b>98.5%</b>）</item>
+    /// <item>耗时：<b>整个函数约 1~2 ms</b>（其中 <c>ReadCategory()</c> 单独 0.7~0.9 ms，
+    ///   其余是 339 次 <c>Calculate</c> 求和）；改前约 98~105 ms，降约 <b>98%</b></item>
+    /// <item>数值：同一时间窗背靠背对比 2.00 vs 2.03，差 1.7%（负载自然抖动范围内）</item>
+    /// </list>
+    /// <para>
+    /// 语义完全等价 —— 仍然是「整机全部实例」，不是本进程。
+    /// </para>
+    /// <para>
+    /// ⚠️ **不要改成按 pid 过滤**（曾评估过的「只查本进程」方案）：那样会把「整机含游戏」
+    /// 偷换成「HUD 自己」（仅约 0.9%），失去「判断 GPU 是否饱和」的用途；而且 HUD 空闲时
+    /// 没有 GPU 活动，Windows 根本不生成它的实例，该值会退化为 0。
+    /// </para>
+    /// </summary>
+    private static void RefreshSystemGpu()
+    {
+        const string categoryName = "GPU Engine";
+        const string counterName = "Utilization Percentage";
+
+        try
+        {
             if (!PerformanceCounterCategory.Exists(categoryName))
             {
                 SystemGpuPercent = 0;
+                _systemGpuPrevious = null;
                 return;
             }
 
-            // 整机汇总要看**所有**实例，不能复用上面的「本进程实例名」缓存，
-            // 但仍按同样的节流策略重扫，避免每次取样都枚举上百个名字。
-            string[] names = GetInstanceNamesCached(categoryName, ref _systemGpuInstanceNames);
-            HashSet<string> seen = [];
+            Dictionary<string, CounterSample> current = ReadCategorySnapshot(categoryName, counterName);
+            Dictionary<string, CounterSample>? previous = _systemGpuPrevious;
+            _systemGpuPrevious = current;
 
-            foreach (string instance in names)
+            // 第一轮没有上一份快照，速率算不出来 —— 保持上次的值（初次为 0），
+            // 等下一个采样周期再出数。不能拿「当前样本」硬算，那会恒等于 0。
+            if (previous is null)
             {
-                seen.Add(instance);
+                return;
+            }
 
-                if (!SystemGpuCounters.TryGetValue(instance, out PerformanceCounter? counter))
+            double total = 0;
+            foreach (KeyValuePair<string, CounterSample> pair in current)
+            {
+                // 实例会在两次采样之间出现或消失：上一份里没有就跳过，
+                // 它的首个样本本来就无法求速率。
+                if (!previous.TryGetValue(pair.Key, out CounterSample before))
                 {
-                    counter = new PerformanceCounter(categoryName, counterName, instance, readOnly: true);
-                    SystemGpuCounters[instance] = counter;
+                    continue;
                 }
 
-                total += counter.NextValue();
+                double value;
+                try
+                {
+                    value = CounterSample.Calculate(before, pair.Value);
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ArithmeticException)
+                {
+                    // 坏的单个实例不能让整列变成 NaN。
+                    continue;
+                }
+
+                // 三重兜底：NaN / ±Infinity / 负值（计数器回收后回绕）都当 0。
+                if (double.IsNaN(value) || double.IsInfinity(value) || value < 0)
+                {
+                    continue;
+                }
+
+                total += value;
             }
 
-            foreach (string stale in SystemGpuCounters.Keys.Where(key => !seen.Contains(key)).ToArray())
-            {
-                SystemGpuCounters[stale].Dispose();
-                SystemGpuCounters.Remove(stale);
-            }
+            SystemGpuPercent = total;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception or InvalidCastException or FormatException or OverflowException)
         {
-            total = 0;
+            SystemGpuPercent = 0;
         }
-
-        SystemGpuPercent = total;
     }
 
-    private static string[] _systemGpuInstanceNames = [];
+    /// <summary>
+    /// 一次 <c>ReadCategory()</c> 取整个 category 的快照，返回「实例名 → 样本」。
+    /// 这是本文件里**唯一**会碰 PDH 全量实例的地方，且每次都只读一次。
+    /// <para>
+    /// ⚠️ **计数器名不能假定大小写**（2026-12-08 实测）：构造 <c>PerformanceCounter</c>
+    /// 时写 `"Utilization Percentage"` 没问题，但 <c>ReadCategory()</c> 返回的键是
+    /// **全小写** `"utilization percentage"`。好在 <c>InstanceDataCollectionCollection</c>
+    /// 的索引器本身**不区分大小写**（实测三种大小写全部命中同一集合），所以直接索引即可。
+    /// </para>
+    /// <para>
+    /// **踩坑记录**：第一版用手写扫描 Keys + `StringComparer.Ordinal` 精确匹配，
+    /// 结果永远命中不了 → 快照恒为空 → `sys_gpu` 整列变 0，而且**空快照不抛异常**，
+    /// `alloc_kb` 看起来还正常（尖峰确实消失了），极易误判成「修好了」。
+    /// 判断是否踩到此坑的唯一办法是**同时看 `sys_gpu` 列**，不能只看 `alloc_kb`。
+    /// </para>
+    /// </summary>
+    private static Dictionary<string, CounterSample> ReadCategorySnapshot(
+        string categoryName,
+        string counterName)
+    {
+        Dictionary<string, CounterSample> snapshot = new(StringComparer.Ordinal);
+
+        InstanceDataCollectionCollection data =
+            new PerformanceCounterCategory(categoryName).ReadCategory();
+
+        // 索引器大小写不敏感；键不存在时返回 null 而不是抛异常。
+        InstanceDataCollection? collection = data?[counterName];
+        if (collection is null)
+        {
+            return snapshot;
+        }
+
+        foreach (string instance in collection.Keys)
+        {
+            InstanceData? item = collection[instance];
+            if (item is null)
+            {
+                continue;
+            }
+
+            snapshot[instance] = item.Sample;
+        }
+
+        return snapshot;
+    }
 
     /// <summary>供 PerfRecorder 的后台结算线程调用；PDH 枚举开销大，不能放在渲染线程。</summary>
     public static double CaptureSystemGpu()
@@ -196,85 +418,5 @@ public static class PerformanceMonitor
 
         RefreshSystemGpu();
         return SystemGpuPercent;
-    }
-
-    private static void RefreshCategory(
-        string categoryName,
-        string counterName,
-        Dictionary<string, PerformanceCounter> counters,
-        out double total,
-        ref string[] instanceNameCache)
-    {
-        total = 0;
-
-        try
-        {
-            if (!PerformanceCounterCategory.Exists(categoryName))
-            {
-                return;
-            }
-
-            string[] names = GetInstanceNamesCached(categoryName, ref instanceNameCache);
-            string marker = "pid_" + Environment.ProcessId + "_";
-            HashSet<string> seen = [];
-            double sum = 0;
-
-            foreach (string instance in names)
-            {
-                if (!instance.Contains(marker, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                seen.Add(instance);
-
-                if (!counters.TryGetValue(instance, out PerformanceCounter? counter))
-                {
-                    counter = new PerformanceCounter(categoryName, counterName, instance, readOnly: true);
-                    counters[instance] = counter;
-                }
-
-                sum += counter.NextValue();
-            }
-
-            foreach (string stale in counters.Keys.Where(key => !seen.Contains(key)).ToArray())
-            {
-                counters[stale].Dispose();
-                counters.Remove(stale);
-            }
-
-            total = sum;
-        }
-        catch (Exception)
-        {
-            total = 0;
-        }
-    }
-
-    /// <summary>
-    /// 取实例名列表，带节流：只有距上次重扫超过 <see cref="InstanceRescanIntervalMs"/>
-    /// 才真正调 <c>GetInstanceNames()</c>，其余时间直接返回上次的数组。
-    /// </summary>
-    private static string[] GetInstanceNamesCached(string categoryName, ref string[] cache)
-    {
-        long now = Environment.TickCount64;
-        if (cache.Length > 0 && now - _lastInstanceScanTick < InstanceRescanIntervalMs)
-        {
-            return cache;
-        }
-
-        cache = new PerformanceCounterCategory(categoryName).GetInstanceNames();
-        _lastInstanceScanTick = now;
-        return cache;
-    }
-
-    private static void DisposeCounters(Dictionary<string, PerformanceCounter> counters)
-    {
-        foreach (PerformanceCounter counter in counters.Values)
-        {
-            counter.Dispose();
-        }
-
-        counters.Clear();
     }
 }

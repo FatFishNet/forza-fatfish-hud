@@ -167,6 +167,32 @@ RGB 纯白黑为主，彩色只用于**数据本身**（条、指针、胎温）
 | 轮胎与悬挂面板 | `DrawTirePanel` | 220 × 212 | `TireLayout` | 开 |
 | HUD 渲染资源占用 | `DrawPerfPanel` | 200 × 140 | `PerfLayout` | 关 |
 
+### 增压归零（跨模块统一规则，2026-12-09）
+
+**规则：判为无增压车（自吸）后，增压恒显示 `+0.00`，指针/弧收回零点。**
+
+**为什么**：游戏对自吸车填充的 `Boost` 是垃圾值。实测收油滑行给出 **−1.01 bar ≈ −14.65 psi**，
+而绝对真空才 −14.7 psi —— 这已经越过了物理上限，不可能是真实读数。
+官方文档对 `F32 Boost` 的定义是「Turbo/supercharger boost (PSI above atmospheric)」，
+即**这个字段的语义就是增压器压力，自吸车本不该有值**。
+
+**判定**（`Rendering/BoostPresence.cs`）：见过一次 `BoostPsi > 0.5` 的正压 → 判为增压车，此后不回退，直到 `CarOrdinal` 变化。
+**默认 `false`（没有就是没有），没有观察期** —— 判定完成前一律按无增压处理。
+
+| 接入点 | 写法 |
+|---|---|
+| `HudScene` 经典仪表「增压」行 | `_boostPresence.HasBoost ? _packet.BoostBar : 0f` |
+| `GhostPanel` | `hasPacket && hasBoost ? packet.BoostBar : 0f` |
+| `Nfs19Scene` | 指针 `hasBoost ? boostBar / BoostFullScaleBar : 0f` |
+| `AltezzaScene` | `Math.Clamp(packet.BoostBar, 0f, BoostVmax)`，无增压时 0 |
+| `RingScene` / `DriftChainScene` / `RallyKingScene` / `TougeJdmScene` | `hasPacket && hasBoost ? Math.Clamp(...) : 0f` |
+| `GridArrayScene` | `HudDraw.Signed(hasBoost ? packet.BoostBar : 0f, ...)` |
+
+**新增带增压显示的仪表时必须接这条规则**，从 `HudScene` 拿 `_boostPresence.HasBoost` 传进去。
+`TokyoNeonScene` / `TimeAttackScene` / `EsScene` 不显示增压，无需接入。
+
+**已知代价（用户接受）**：增压车在换车 / 重开比赛后，要到第一次踩出正压才恢复显示，那之前显示 `+0.00`。
+
 ---
 
 ## 5. 新增一个 HUD 模块
@@ -399,10 +425,20 @@ print('  全部对齐 OK' if ok else '  有错位 FAIL')
 | 档位 | `-1→R`、`0→N`、`1~10` 数字、`11→保持上一帧` | `N` |
 | 增压 | `BoostBar`，clamp −1..1 | 0 |
 
+### 静态层烘焙与资源缓存（2026-12-08）
+
+- **静态内容一次性烘焙**：刻度线、刻度标签字形及其辉光、主表/增压表扇形色带、LCD 框（底光/阴影/边框三渐变）、固定文案（`RPM` / `x1000` / `km/h` / `BOOST` / `−/+`）、指针根部红晕与轴心盘、增压表刻度与 `0` 字形，全部画进一张兼容渲染目标位图；缓存命中时每帧只贴图一次。
+- **动态仅剩四项逐帧绘制**：主指针针体、增压指针针体、时速数字、档位数字。指针仍覆盖在烘焙层之上，保持原图层顺序。
+- **缓存键 = `geometryGeneration + scale`**：几何代际在 `EnsureGeometry` 真正重建时递增，与几何重建严格同频；不能直接用 `redlineRpm` 数值做键，否则红区随驾驶微调会导致每帧重烘焙。`scale` 变化也必须重烘焙，避免位图被放大后发糊。
+- **渐变字段缓存**：指针、增压指针与 LCD 框的渐变画刷用实例字段惰性创建并复用，不能做成 `static`（画刷绑定具体 `ID2D1RenderTarget`）；随场景释放并在设备重建后重新创建。
+- **烘焙前后都要 `InvalidateAllBrushes`**：画刷与创建它的 target 绑定，烘焙 target 与主 target 不得共用画刷。烘焙前作废旧画刷，烘焙结束的 `finally` 中再次作废，让主 target 下一帧按自己的目标重建；漏掉任一侧都曾导致进程自动退出。
+- **失败退回逐帧**：兼容渲染目标创建、烘焙、取位图或贴图失败时，将静态层标记为无效并返回 `false`，当帧改走原有逐帧绘制路径，不把异常抛到渲染循环外。
+- **设备丢失时释放静态层并懒重建**：`ReleaseStaticLayer` 按位图 → target 的顺序释放并清空状态；恢复后由下一次绘制按当前几何代际与 scale 惰性重建。
+
 ### 已知限制
 
-- 辉光（原型用 `feGaussianBlur`）尚未实现：当前只有 `ID2D1RenderTarget`、无 `ID2D1DeviceContext`，`CreateEffect` 不可用；需用叠层描边近似
-- 几何缓存按 `(maxRpm, redlineRpm)` 分档，换车时重建一次
+- 辉光（原型用 `feGaussianBlur`）尚未实现：当前只有 `ID2D1RenderTarget`、无 `ID2D1DeviceContext`，`CreateEffect` 不可用；当前用叠层描边近似
+- 几何缓存按 `(maxRpm, redlineRpm)` 分档，换车时重建一次；静态层以该几何的代际与 `scale` 为缓存键
 
 ---
 
@@ -662,9 +698,10 @@ sweepDeg = (spanRpm / 1000) × 36
 ### 增压弧
 
 - 量程 **-1.0 ~ 3.0 bar**（0 落在 25% 处，`BoostZeroFraction = 0.25`）
-- **负值是真实物理量**（进气歧管真空），必须画出来，不要 clamp 到 0
+- **判为增压车时，负值是真实物理量**（进气歧管真空），必须画出来，不要 clamp 到 0
 - 从零位向两侧生长：负压往左画灰、正压往右画紫
-- **不判断有无增压车**（用户明确要求）：始终按 `packet.BoostBar` 画
+- **判为无增压车（自吸）时增压恒为 0.00**（2026-12-09 用户拍板）：
+  弧收回零点，读数显示 `+0.00`。判定与全部 8 款仪表的接线见本文 §4「增压归零」
 
 ### 增压读数格式（2026-11-26 定的项目级标准）
 
@@ -804,6 +841,35 @@ if (!complete) geometry.Dispose();                        // 缓存的留着，�
 **最关键的教训**：这些垃圾全在 **Gen0**，`ws_mb` 和任务管理器**完全看不出问题**。
 「内存没涨」**不等于**「没问题」—— 判断有没有白烧，要看 `alloc_kb`，不是看工作集。
 
+### 2026-12-08 续：换读法而不是换语义
+
+上面对「门控 + 降频」的修补做完后，尖峰从 84 MB 降到 31 MB，但**没有归零** ——
+因为根子还在「逐实例 `NextValue()`」这个读法上。
+
+**实测（本机 339 个 `GPU Engine` 实例）**：
+
+| 读法 | 分配 | 耗时 |
+|---|---|---|
+| 逐实例 `NextValue()` ×339 | **26,794 KB** | 约 100 ms |
+| `ReadCategory()` 一次快照 + `Calculate` 求和 | **396 KB** | 约 1~2 ms |
+
+降 **98.5% 分配、98% 耗时**，同一时间窗数值 2.00 vs 2.03，**语义完全等价**。
+
+`verify` 实跑：`alloc` 尖峰 **8 条 × 31,071 KB → 0 条**，均值 4,358 → 1,502 KB/s。
+
+**两个必须记住的点**：
+
+- **`NextValue()` 的单次分配与持有几个计数器无关**（实测只持 15 个仍是 79 KB/次）——
+  内部每次都重读整个 category。所以「只订阅自己那几个实例」**省不了钱**，必须换 API。
+- **空快照不抛异常**。`ReadCategory()` 返回的计数器键是**全小写** `utilization percentage`，
+  与构造 `PerformanceCounter` 时的 `Utilization Percentage` 大小写不同。第一版用
+  `StringComparer.Ordinal` 手动扫 Keys → 永远命中不了 → `sys_gpu` 整列变 0，而 `alloc`
+  看起来完全正常。**验证时必须同时看 `sys_gpu` 列**，它要非零且与 `gpu` 列有量级差。
+
+**不要为了省开销把「整机」改成「本进程」**：`sys_gpu` 的用途是判断「游戏有没有把 GPU 吃满」，
+按 `pid_` 过滤后会退化成 HUD 自己的 0.9%，且 HUD 空闲时 Windows 不生成它的 GPU 实例，
+该值直接变 0。要省开销换读法，不要换语义。
+
 ### 红区用斜纹，不是改色
 
 从红区起点到 270° 末端，每 **0.035 弧度**画一根短横线，跨在主弧两侧（`R ± 9`），
@@ -886,7 +952,10 @@ if (!complete) geometry.Dispose();                        // 缓存的留着，�
 
 **这三层每帧像素完全一致**（楼群由固定种子 `20261125u` 生成）。曾试过烘焙成位图，
 实测每帧 220 次 `FillRectangle` → 1 次 `DrawBitmap`，但 draw 中位数只降 0.1ms、
-GPU 反而升 0.09%、显存 +3MB，**已回退**。教训见 `agent_docs/lessons/rendering.md`。
+GPU 反而升 0.09%、显存 +3MB，**已回退**。这与仿NFS19 的整层静态烘焙不矛盾：
+东京霓虹此处只烘焙城市背景三层，仿NFS19 烘焙的是包含刻度、字形辉光、色带、
+LCD 框、固定文案与轴心的整层静态内容，两者的静态层范围与实测收益不同。
+教训见 `agent_docs/lessons/rendering.md`。
 
 ### 已实测无收益的两个优化方向
 
@@ -1063,6 +1132,13 @@ HudDraw.Text(..., groupLeft + valueWidth + UnitGap, ...);
 | 显存 | < 100 MB |
 | 内存 | < 300 MB（实测通常 < 200 MB） |
 | **draw p50** | **< 2.5ms**（见下表参照） |
+| **frame_p50** | **60fps 档 ≈16.5ms / 30fps 档 ≈33ms**（2026-12-09 新增，见下） |
+
+⚠️ **必须同时看 `frame_p50`，只看 CPU/GPU/draw 会漏掉整类事故**（2026-12-09 血的教训）：
+`WaitFor` 的一处单位错误让待机时长被拉成固定 50ms，三个刷新选项全部退化为 **19.5fps**，
+而 `draw_p99` 只有 2.5ms、`cpu` 还从 0.66% 降到 **0.30%** —— 看起来像「优化成功、更省了」。
+**连续 19 份 perf 日志都没人看这一列，退化持续了 10 小时。**
+判读方法：`frame_p50` 远大于 `draw_p99 + present_p99` 就说明渲染线程在**等待**，不在计算。
 
 **draw 的实测参照**（2026-12-02，RX 6750 GRE / 12 核 / 60Hz / 30s / 同机同口径）：
 

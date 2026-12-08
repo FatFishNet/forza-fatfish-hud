@@ -1,4 +1,3 @@
-using System.Text;
 using System.Windows.Input;
 
 namespace ForzaOverlay.App.Services;
@@ -12,29 +11,6 @@ public static class HotkeyGesture
         ["Alt"] = ModifierKeys.Alt,
         ["Win"] = ModifierKeys.Windows,
     };
-
-    public static string Format(ModifierKeys modifiers, Key key)
-    {
-        StringBuilder builder = new();
-        if (modifiers.HasFlag(ModifierKeys.Control))
-        {
-            builder.Append("Ctrl+");
-        }
-        if (modifiers.HasFlag(ModifierKeys.Shift))
-        {
-            builder.Append("Shift+");
-        }
-        if (modifiers.HasFlag(ModifierKeys.Alt))
-        {
-            builder.Append("Alt+");
-        }
-        if (modifiers.HasFlag(ModifierKeys.Windows))
-        {
-            builder.Append("Win+");
-        }
-        builder.Append(key);
-        return builder.ToString();
-    }
 
     public static bool TryParse(string? text, out Key key, out ModifierKeys modifiers)
     {

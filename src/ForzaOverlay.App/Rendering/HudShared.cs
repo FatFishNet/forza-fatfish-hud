@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Numerics;
+using ForzaOverlay.Core.Learning;
+using ForzaOverlay.Core.Telemetry;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -29,6 +32,11 @@ internal sealed class HudBrushCache : IDisposable
         return brush;
     }
 
+    public void Invalidate()
+    {
+        Dispose();
+    }
+
     public void Dispose()
     {
         foreach (ID2D1SolidColorBrush brush in _cache.Values)
@@ -42,11 +50,17 @@ internal sealed class HudBrushCache : IDisposable
 
 /// <summary>
 /// 文字布局缓存：实时数值每帧都在变，缓存 IDWriteTextLayout 以避免反复排版。
-/// 上限 512 条，超出整表清空，防止长时间运行后内存持续上涨。
+/// 上限 512 条，按最近使用顺序淘汰最冷条目，不清空仍在使用的热条目。
+/// 键包含文字格式的 COM 指针，避免不同字号/字体复用错误排版。
 /// </summary>
 internal sealed class HudTextLayoutCache(IDWriteFactory? dwrite) : IDisposable
 {
-    private readonly Dictionary<(string Text, float Width, float Height), IDWriteTextLayout> _cache = [];
+    private const int MaxCapacity = 512;
+
+    private sealed record CacheKey(string Text, float Width, float Height, nint FormatPointer);
+
+    private readonly Dictionary<CacheKey, IDWriteTextLayout> _cache = [];
+    private readonly LinkedList<CacheKey> _lru = new();
 
     public void Draw(
         ID2D1RenderTarget target,
@@ -63,21 +77,27 @@ internal sealed class HudTextLayoutCache(IDWriteFactory? dwrite) : IDisposable
             return;
         }
 
-        (string Text, float Width, float Height) key = (text, width, height);
-        if (_cache.Count > 512)
-        {
-            foreach (IDWriteTextLayout stale in _cache.Values)
-            {
-                stale.Dispose();
-            }
-
-            _cache.Clear();
-        }
-
+        CacheKey key = new(text, width, height, format.NativePointer);
         if (!_cache.TryGetValue(key, out IDWriteTextLayout? layout))
         {
+            // 先淘汰冷条目，再创建并插入当前条目；满表命中不会触发淘汰。
+            while (_cache.Count >= MaxCapacity && _lru.First is { } oldest)
+            {
+                IDWriteTextLayout removed = _cache[oldest.Value];
+                _cache.Remove(oldest.Value);
+                removed.Dispose();
+                _lru.RemoveFirst();
+            }
+
             layout = dwrite.CreateTextLayout(text, format, width, height);
             _cache[key] = layout;
+            _lru.AddLast(key);
+        }
+        else
+        {
+            // 命中即提升为最近使用；Dictionary 与链表同步删除后移到尾部。
+            _lru.Remove(key);
+            _lru.AddLast(key);
         }
 
         target.DrawTextLayout(new System.Numerics.Vector2(x, y), layout, brush);
@@ -91,17 +111,19 @@ internal sealed class HudTextLayoutCache(IDWriteFactory? dwrite) : IDisposable
         }
 
         _cache.Clear();
+        _lru.Clear();
+        GC.SuppressFinalize(this);
     }
 }
 
 /// <summary>
-/// 档位文本格式化。档位有效值只有 1~10，0/-1 是空档/倒挡，11 是换挡中；
-/// 换挡瞬间会短暂读到越界值，这里记住最后一次有效档位（<see cref="_stableGear"/>）顶住，
-/// 避免数字在换挡瞬间闪成 "-"。
+/// 档位文本格式化。-1 为倒挡、1~10 为前进档，其余为换挡中的越界值；
+/// 记住最后一次有效档位（<see cref="_stableGear"/>），避免换挡瞬间闪烁。
+/// 空档文案与初始档位可由调用方指定，以兼容既有场景各自的显示约定。
 /// </summary>
-internal sealed class GearTextFormatter
+internal sealed class GearTextFormatter(bool neutralIsN = false, int initialGear = int.MinValue)
 {
-    private int _stableGear = int.MinValue;
+    private int _stableGear = initialGear;
 
     public string Format(int gear)
     {
@@ -111,11 +133,13 @@ internal sealed class GearTextFormatter
                 ? "-"
                 : _stableGear < 0
                     ? "R"
-                    : _stableGear.ToString(CultureInfo.InvariantCulture);
+                    : _stableGear == 0 && neutralIsN
+                        ? "N"
+                        : _stableGear.ToString(CultureInfo.InvariantCulture);
         }
 
         _stableGear = gear;
-        return gear < 0 ? "R" : gear.ToString(CultureInfo.InvariantCulture);
+        return gear < 0 ? "R" : gear == 0 && neutralIsN ? "N" : gear.ToString(CultureInfo.InvariantCulture);
     }
 }
 
@@ -131,6 +155,189 @@ internal static class HudDraw
     /// </para>
     /// </summary>
     public const int BoostDecimals = 2;
+
+    /// <summary>转速表量程：跟随车辆最大转速并按千转向上取整，夹在 4~16 千转。</summary>
+    public static float TachoSpan(float maxRpm)
+    {
+        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
+        thousands = Math.Clamp(thousands, 4, 16);
+        return thousands * 1000f;
+    }
+
+    /// <summary>学习红区占表盘量程的比例；未学习/关闭校正时沿用 75%。</summary>
+    public static float RedlineRatio(
+        ShiftPointLearner learner,
+        in ForzaDataPacket packet,
+        bool hasPacket,
+        float maxRpm,
+        float spanRpm,
+        bool useLearnedRedline)
+    {
+        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
+        {
+            // 这里返回的是「占表盘量程的比例」，不是转速；0.75 不能交给 TachoRedline 当 rpm。
+            return 0.75f;
+        }
+
+        return TachoRedline(learner, in packet, hasPacket, maxRpm, spanRpm, useLearnedRedline, 0.75f)
+            / spanRpm;
+    }
+
+    /// <summary>
+    /// 把「占 maxRpm 的学习比例」换算成真实红区转速；调用方通过回退转速保留各自视觉口径。
+    /// 算法与阈值不变：比例夹在 0.5~1.0，结果夹在 0~spanRpm。
+    /// </summary>
+    public static float TachoRedline(
+        ShiftPointLearner learner,
+        in ForzaDataPacket packet,
+        bool hasPacket,
+        float maxRpm,
+        float spanRpm,
+        bool useLearnedRedline,
+        float fallbackRpm)
+    {
+        if (!hasPacket || !useLearnedRedline)
+        {
+            return spanRpm <= 1f ? fallbackRpm : Math.Clamp(fallbackRpm, 0f, spanRpm);
+        }
+
+        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
+        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm);
+    }
+
+    /// <summary>SVG 角制极坐标：0° 正右、y 轴向下、角度顺时针增大。</summary>
+    public static Vector2 PointOn(float cx, float cy, float radius, float angleDeg)
+    {
+        double radians = angleDeg * Math.PI / 180.0;
+        return new Vector2(
+            cx + (float)(radius * Math.Cos(radians)),
+            cy + (float)(radius * Math.Sin(radians)));
+    }
+
+    /// <summary>弧度极坐标：0 为正右、y 轴向下；保留弧度场景原有 float 运算顺序。</summary>
+    public static Vector2 PointOnRadians(float cx, float cy, float radius, float angleRad)
+    {
+        return new Vector2(
+            cx + (MathF.Cos(angleRad) * radius),
+            cy + (MathF.Sin(angleRad) * radius));
+    }
+
+    /// <summary>SVG 角制圆弧几何；顺逆与跨角阈值沿用各场景原实现。</summary>
+    public static ID2D1PathGeometry BuildArcGeometry(
+        ID2D1Factory factory,
+        float radius,
+        float fromDeg,
+        float toDeg)
+    {
+        bool clockwise = toDeg >= fromDeg;
+        float span = Math.Abs(toDeg - fromDeg);
+        Vector2 start = PointOn(0f, 0f, radius, fromDeg);
+        Vector2 end = PointOn(0f, 0f, radius, toDeg);
+
+        ID2D1PathGeometry geometry = factory.CreatePathGeometry();
+        using (ID2D1GeometrySink sink = geometry.Open())
+        {
+            sink.BeginFigure(start, FigureBegin.Hollow);
+            sink.AddArc(new ArcSegment
+            {
+                Point = end,
+                Size = new Size(radius, radius),
+                RotationAngle = 0f,
+                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
+                ArcSize = span > 180f ? ArcSize.Large : ArcSize.Small,
+            });
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+        }
+
+        return geometry;
+    }
+
+    /// <summary>绝对圆心的弧度圆弧几何；0 为正右，y 轴向下。</summary>
+    public static ID2D1PathGeometry BuildArcGeometry(
+        ID2D1Factory factory,
+        float cx,
+        float cy,
+        float radius,
+        float fromRad,
+        float toRad)
+    {
+        bool clockwise = toRad >= fromRad;
+        float span = Math.Abs(toRad - fromRad);
+        Vector2 start = new(cx + (MathF.Cos(fromRad) * radius), cy + (MathF.Sin(fromRad) * radius));
+        Vector2 end = new(cx + (MathF.Cos(toRad) * radius), cy + (MathF.Sin(toRad) * radius));
+
+        ID2D1PathGeometry geometry = factory.CreatePathGeometry();
+        using (ID2D1GeometrySink sink = geometry.Open())
+        {
+            sink.BeginFigure(start, FigureBegin.Hollow);
+            sink.AddArc(new ArcSegment
+            {
+                Point = end,
+                Size = new Size(radius, radius),
+                RotationAngle = 0f,
+                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
+                ArcSize = span > MathF.PI ? ArcSize.Large : ArcSize.Small,
+            });
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+        }
+
+        return geometry;
+    }
+
+    /// <summary>仪表数字统一字体候选；保留各场景原有候选顺序。</summary>
+    public static readonly string[] NumberFontCandidates =
+        ["Rajdhani", "Rajdhani SemiBold", "Rajdhani Bold", "Orbitron", "D-DIN"];
+
+    /// <summary>基础 Rajdhani 候选；保持极简弧环与漂移锁链的原有解析顺序。</summary>
+    public static readonly string[] BasicNumberFontCandidates =
+        ["Rajdhani", "Rajdhani SemiBold", "Rajdhani-SemiBold"];
+
+    /// <summary>档位大字优先 Orbitron；仅东京霓虹的档位大字使用。</summary>
+    public static readonly string[] GearFontCandidates = ["Orbitron", "Rajdhani", "Rajdhani Bold"];
+
+    /// <summary>在字体集合里按候选顺序解析字族；集合为空时返回 null。</summary>
+    public static string? ResolveFamilyName(
+        IDWriteFontCollection? collection,
+        params string[] candidates)
+    {
+        if (collection is null)
+        {
+            return null;
+        }
+
+        foreach (string candidate in candidates)
+        {
+            if (collection.FindFamilyName(candidate, out _))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>角度转弧度；保持调用方原有 float 运算顺序。</summary>
+    public static float Radians(float degrees) => degrees * MathF.PI / 180f;
+
+    /// <summary>弧度转角度；与 SVG 角制的 PointOn / BuildArcGeometry 配套。</summary>
+    public static float Degrees(float radians) => radians * 180f / MathF.PI;
+
+    /// <summary>量 0~9 的最宽 advance；度量不可用时按字号兜底，避免定槽宽度塌成 0。</summary>
+    public static float MeasureWidestDigit(IDWriteFactory? dwrite, IDWriteTextFormat? format, float fallbackSize)
+    {
+        float widest = 0f;
+        for (char digit = '0'; digit <= '9'; digit++)
+        {
+            widest = Math.Max(widest, MeasureAdvance(dwrite, format, digit.ToString()));
+        }
+
+        return widest > 0.1f ? widest : fallbackSize * 0.6f;
+    }
+
+    /// <summary>返回同色相与 RGB、仅替换 alpha 的颜色副本。</summary>
+    public static Color4 WithAlpha(Color4 color, float alpha) => new(color.R, color.G, color.B, alpha);
 
     public static void Text(
         ID2D1RenderTarget target,
@@ -179,6 +386,19 @@ internal static class HudDraw
         float centerY,
         float slotWidth,
         float height)
+        => FixedDigits(target, text, format, brush, centerX, centerY, slotWidth, height, 1f);
+
+    /// <summary>定槽绘制；文字框宽度可按既有仪表的视觉标定放大，不改变槽位落点。</summary>
+    public static void FixedDigits(
+        ID2D1RenderTarget target,
+        string text,
+        IDWriteTextFormat? format,
+        ID2D1Brush brush,
+        float centerX,
+        float centerY,
+        float slotWidth,
+        float height,
+        float cellWidthScale)
     {
         if (format is null || text.Length == 0)
         {
@@ -197,7 +417,7 @@ internal static class HudDraw
                 brush,
                 startX + i * slotWidth + slotWidth / 2f,
                 centerY,
-                slotWidth,
+                slotWidth * cellWidthScale,
                 height);
         }
     }
@@ -205,7 +425,7 @@ internal static class HudDraw
     /// <summary>
     /// 按「字符格」逐位绘制：每个字符占一格，格宽由调用方给定（可不相等）。
     /// <para>
-    /// 与 <see cref="FixedDigits"/> 的区别是允许符号格、小数点格与数字格取不同宽度 ——
+    /// 与 <see cref="HudDraw.FixedDigits(ID2D1RenderTarget, string, IDWriteTextFormat?, ID2D1Brush, float, float, float, float)"/> 的区别是允许符号格、小数点格与数字格取不同宽度 ——
     /// 换算成等宽后小数点不该和数字一样宽，但**总宽必须恒定**，
     /// 这样数值怎么变整块都不会重新居中（2026-11-26 用户要求增压读数不跳动）。
     /// </para>
@@ -276,11 +496,7 @@ internal static class HudDraw
             MeasureAdvance(dwrite, format, "+"),
             MeasureAdvance(dwrite, format, "-"));
         float dotWidth = MeasureAdvance(dwrite, format, ".");
-        float widestDigit = 0f;
-        for (char digit = '0'; digit <= '9'; digit++)
-        {
-            widestDigit = Math.Max(widestDigit, MeasureAdvance(dwrite, format, digit.ToString()));
-        }
+        float widestDigit = MeasureWidestDigit(dwrite, format, fallbackEm);
 
         if (signWidth <= 0f)
         {
@@ -290,11 +506,6 @@ internal static class HudDraw
         if (dotWidth <= 0f)
         {
             dotWidth = fallbackEm * 0.20f;
-        }
-
-        if (widestDigit <= 0f)
-        {
-            widestDigit = fallbackEm * 0.53f;
         }
 
         float[] cells = new float[decimals + 3];

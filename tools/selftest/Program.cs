@@ -1,5 +1,7 @@
 namespace ForzaOverlay.Tools.Selftest;
 
+using System.Diagnostics.CodeAnalysis;
+
 /// <summary>
 /// C1 单元自检入口：跑纯逻辑断言，用 exit code 报告结果。
 /// <para>
@@ -9,6 +11,7 @@ namespace ForzaOverlay.Tools.Selftest;
 /// </summary>
 internal static class Program
 {
+    [SuppressMessage("Reliability", "CA1031", Justification = "自检入口必须记录任意未处理异常并以退出码2报告")]
     private static int Main(string[] args)
     {
         // Windows 控制台默认 GBK，中文用例名会抛 UnicodeEncodeError 等价问题；
@@ -30,7 +33,7 @@ internal static class Program
 
         try
         {
-            LearnerTests.RunAll(args);
+            LearnerTests.RunAll();
             Console.WriteLine();
             Console.WriteLine("C2 单元自检：配置升级兼容性");
             Console.WriteLine();

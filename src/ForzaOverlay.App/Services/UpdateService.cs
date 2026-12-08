@@ -94,7 +94,8 @@ public static class UpdateService
 
             return new UpdateInfo(tag, version, downloadUrl, notes, assetName);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+            or JsonException or InvalidOperationException or OperationCanceledException)
         {
             ForzaOverlay.Core.Logging.Diagnostics.Write("检查更新失败: " + ex.Message);
             return null;

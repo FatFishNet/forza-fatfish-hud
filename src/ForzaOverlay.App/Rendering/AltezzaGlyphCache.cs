@@ -38,10 +38,16 @@ internal sealed class AltezzaGlyphCache : IDisposable
     private static List<Vector2[]>? _figures;
 
     private ID2D1PathGeometry? _wordmark;
+    private bool _disposed;
 
     /// <summary>字标几何（只建一次，之后每帧复用）。</summary>
     internal ID2D1PathGeometry? Wordmark(ID2D1RenderTarget target)
     {
+        if (_disposed)
+        {
+            return null;
+        }
+
         if (_wordmark is not null)
         {
             return _wordmark;
@@ -176,6 +182,12 @@ internal sealed class AltezzaGlyphCache : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         _wordmark?.Dispose();
         _wordmark = null;
     }

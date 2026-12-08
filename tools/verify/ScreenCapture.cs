@@ -89,7 +89,9 @@ internal static class ScreenCapture
             detail = $"{width}×{height}";
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.ExternalException
+            or ArgumentException or NotSupportedException)
         {
             detail = ex.Message;
             return false;
@@ -173,7 +175,9 @@ internal static class ScreenCapture
 
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.ExternalException
+            or ArgumentException or NotSupportedException)
         {
             detail = "内容检查失败：" + ex.Message;
             return false;

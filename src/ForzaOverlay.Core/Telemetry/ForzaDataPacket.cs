@@ -128,6 +128,8 @@ public struct ForzaDataPacket
     public readonly float SpeedKmh => Speed * MetersPerSecondToKmh;
     public readonly float PowerKw => Power * WattsToKw;
     public readonly float PowerHp => Power * WattsToHp;
+
+    /// <summary>游戏原生扭矩单位即为 N·m；保留此属性以避免破坏调用方 API，不进行单位换算。</summary>
     public readonly float TorqueNm => Torque;
     public readonly float BoostPsi => Boost;
     public readonly float BoostBar => Boost * PsiToBar;

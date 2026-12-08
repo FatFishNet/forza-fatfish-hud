@@ -177,14 +177,15 @@ internal sealed class TimeAttackScene : IDisposable
     private readonly IDWriteFontCollection? _fonts;
     private readonly string _family;
 
-    private readonly IDWriteTextFormat? _tickNumberFormat;
-    private readonly IDWriteTextFormat? _rpmLabelFormat;
-    private readonly IDWriteTextFormat? _attackLabelFormat;
-    private readonly IDWriteTextFormat? _gearFormat;
-    private readonly IDWriteTextFormat? _speedFormat;
-    private readonly IDWriteTextFormat? _kmhFormat;
+    private IDWriteTextFormat? _tickNumberFormat;
+    private IDWriteTextFormat? _rpmLabelFormat;
+    private IDWriteTextFormat? _attackLabelFormat;
+    private IDWriteTextFormat? _gearFormat;
+    private IDWriteTextFormat? _speedFormat;
+    private IDWriteTextFormat? _kmhFormat;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearText = new(neutralIsN: true, initialGear: 0);
 
     /// <summary>
     /// 速度数字的定宽步进（按 <see cref="_speedFormat"/> 实测一次）。
@@ -195,27 +196,24 @@ internal sealed class TimeAttackScene : IDisposable
     /// <summary>虚线 <c>DashOffset</c> 的 24 档缓存（构造后不再新建）。</summary>
     private ID2D1StrokeStyle?[] _dashStyles = [];
 
+    /// <summary>整圈虚线环几何（首次绘制时创建，相位变化由 <see cref="_dashStyles"/> 承担）。</summary>
+    private ID2D1PathGeometry? _dashGeometry;
+
     /// <summary>虚线动画累计时间（秒），仅驱动 <see cref="_dashStyles"/> 的索引。</summary>
     private float _dashPhase;
 
-    /// <summary>圆头 / 平头笔触缓存（不可 using，帧末统一释放）。</summary>
-    private ID2D1StrokeStyle? _roundStroke;
+    /// <summary>平头笔触缓存（不可 using，帧末统一释放）。</summary>
     private ID2D1StrokeStyle? _flatStroke;
 
     internal TimeAttackScene(IDWriteFactory? dwrite, IDWriteFontCollection? customFonts)
     {
         _dwrite = dwrite;
         _fonts = customFonts;
-        _family = ResolveFamilyName(customFonts) ?? "Rajdhani";
+        _family = HudDraw.ResolveFamilyName(customFonts, HudDraw.NumberFontCandidates) ?? "Rajdhani";
 
-        _tickNumberFormat = CreateFormat(TickNumberSize, FontWeight.Bold);
-        _rpmLabelFormat = CreateFormat(RpmLabelSize, FontWeight.Bold);
-        _attackLabelFormat = CreateFormat(AttackLabelSize, FontWeight.Bold);
-        _gearFormat = CreateFormat(GearSize, FontWeight.Bold);
-        _speedFormat = CreateFormat(SpeedSize, FontWeight.Bold);
-        _kmhFormat = CreateFormat(KmhSize, FontWeight.Bold);
+        EnsureTextFormats();
 
-        _speedStep = MeasureWidestDigit(dwrite, _speedFormat);
+        _speedStep = HudDraw.MeasureWidestDigit(dwrite, _speedFormat, SpeedSize);
     }
 
     // ── 公共入口 ──
@@ -234,13 +232,17 @@ internal sealed class TimeAttackScene : IDisposable
         int viewportHeight,
         double deltaSeconds)
     {
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.26f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRatio = ResolveRedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = spanRpm > 1f
+            ? HudDraw.RedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline)
+            : 0.75f;
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
 
         _dashPhase += (float)deltaSeconds * DashSpeedPxPerSec;
@@ -261,51 +263,13 @@ internal sealed class TimeAttackScene : IDisposable
     }
 
     /// <summary>
-    /// 转速量程：按千转向上取整（7500→8 千转），夹 4~16。
-    /// 与 ES / 极简弧环 / 咬地鲨 / Rally King / 峠道 JDM 各自维护一份 ——
-    /// 单表按整数千转标数字，零头量程没法标刻度。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    /// <summary>
-    /// 红区比例。
-    /// <para>
-    /// ⚠️ <see cref="ShiftPointLearner.GetRedlineRatio"/> 的契约是「占 maxRpm」，
-    /// **不是「占表盘量程 spanRpm」**。而本表的弧与刻度都按 spanRpm 画，
-    /// 两者分母不同，必须先 `ratio × maxRpm` 换成转速、夹进 span、再除回比例。
-    /// 直接拿返回值当弧比例会抬高 (span−max)/max —— 实测 9500 转车差 4.3 个百分点。
-    /// </para>
-    /// </summary>
-    private static float ResolveRedlineRatio(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
-        {
-            return 0.75f;
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm) / spanRpm;
-    }
-
-    /// <summary>
     /// 外圈轨道 r=146：整圈暗青 + 红区那一段的淡红底衬。
     /// 用户要求「三套红区着色全部保留」之一。
     /// </summary>
     private void DrawOuterRing(ID2D1RenderTarget target, float redlineRatio)
     {
-        float a0 = Deg(StartAngleDeg);
-        float sweep = Deg(SweepDeg);
+        float a0 = HudDraw.Radians(StartAngleDeg);
+        float sweep = HudDraw.Radians(SweepDeg);
 
         DrawArc(target, OuterR, a0, a0 + sweep, OuterTrack, OuterWidth, FlatStroke(target));
         DrawArc(target, OuterR, a0 + (sweep * redlineRatio), a0 + sweep, RedTrack, OuterWidth, FlatStroke(target));
@@ -320,7 +284,7 @@ internal sealed class TimeAttackScene : IDisposable
     /// </para>
     /// <para>
     /// 原型每段还带 <c>shadowBlur</c>；D2D 没有 shadowBlur，用「同角度、加宽、低透明度」
-    /// 垫**一条整体**弧带近似（<see cref="DrawCometHalo"/>），而不是 26 段各叠一层
+    /// 垫**一条整体**弧带近似（<c>DrawCometHalo</c>），而不是 26 段各叠一层
     /// —— 那样图元翻倍且视觉上没有收益。
     /// </para>
     /// </summary>
@@ -331,8 +295,8 @@ internal sealed class TimeAttackScene : IDisposable
             return;
         }
 
-        float a0 = Deg(StartAngleDeg);
-        float sweep = Deg(SweepDeg);
+        float a0 = HudDraw.Radians(StartAngleDeg);
+        float sweep = HudDraw.Radians(SweepDeg);
 
         // ⚠️ **不叠 halo**（2026-12-02 实测修正）。
         // 原型每段自带 shadowBlur，是「细线 + 模糊光晕」；
@@ -350,8 +314,8 @@ internal sealed class TimeAttackScene : IDisposable
             // 原型 alpha = (1 - i/n) * 0.9，逐段线性衰减。
             float alpha = (1f - ((float)i / CometSegments)) * 0.9f;
             Color4 color = f >= redlineRatio
-                ? WithAlpha(RedFill, alpha)
-                : WithAlpha(Primary, alpha);
+                ? HudDraw.WithAlpha(RedFill, alpha)
+                : HudDraw.WithAlpha(Primary, alpha);
 
             float angle = a0 + (sweep * f);
             DrawArc(target, OuterR, angle - CometSegRad, angle, color, 3f, FlatStroke(target));
@@ -366,10 +330,10 @@ internal sealed class TimeAttackScene : IDisposable
 
         target.FillEllipse(
             new Ellipse(head, CometGlowWideR, CometGlowWideR),
-            GetBrush(target, WithAlpha(headColor, 0.12f)));
+            GetBrush(target, HudDraw.WithAlpha(headColor, 0.12f)));
         target.FillEllipse(
             new Ellipse(head, CometGlowNearR, CometGlowNearR),
-            GetBrush(target, WithAlpha(headColor, 0.30f)));
+            GetBrush(target, HudDraw.WithAlpha(headColor, 0.30f)));
         target.FillEllipse(
             new Ellipse(head, CometHeadR, CometHeadR),
             GetBrush(target, headColor));
@@ -407,8 +371,8 @@ internal sealed class TimeAttackScene : IDisposable
             return;
         }
 
-        using ID2D1PathGeometry geometry = BuildFullCircle(target.Factory, Cx, Cy, DashR);
-        target.DrawGeometry(geometry, GetBrush(target, DashColor), DashWidth, style);
+        _dashGeometry ??= BuildFullCircle(target.Factory, Cx, Cy, DashR);
+        target.DrawGeometry(_dashGeometry, GetBrush(target, DashColor), DashWidth, style);
     }
 
     /// <summary>
@@ -488,8 +452,8 @@ internal sealed class TimeAttackScene : IDisposable
     /// </summary>
     private void DrawProgressRing(ID2D1RenderTarget target, float rpmRatio, float redlineRatio)
     {
-        float a0 = Deg(StartAngleDeg);
-        float sweep = Deg(SweepDeg);
+        float a0 = HudDraw.Radians(StartAngleDeg);
+        float sweep = HudDraw.Radians(SweepDeg);
 
         DrawArc(target, ProgressR, a0, a0 + sweep, ProgressTrack, ProgressWidth, FlatStroke(target));
         DrawArc(target, ProgressR, a0 + (sweep * redlineRatio), a0 + sweep, RedTrack, ProgressWidth, FlatStroke(target));
@@ -523,8 +487,8 @@ internal sealed class TimeAttackScene : IDisposable
         int top = Math.Max(1, (int)Math.Round(spanRpm / 1000f));
         int steps = top * TickMajorEvery;
 
-        float a0 = Deg(StartAngleDeg);
-        float sweep = Deg(SweepDeg);
+        float a0 = HudDraw.Radians(StartAngleDeg);
+        float sweep = HudDraw.Radians(SweepDeg);
 
         for (int i = 0; i <= steps; i++)
         {
@@ -555,8 +519,8 @@ internal sealed class TimeAttackScene : IDisposable
     {
         int top = Math.Max(1, (int)Math.Round(spanRpm / 1000f));
 
-        float a0 = Deg(StartAngleDeg);
-        float sweep = Deg(SweepDeg);
+        float a0 = HudDraw.Radians(StartAngleDeg);
+        float sweep = HudDraw.Radians(SweepDeg);
 
         for (int i = 0; i <= top; i++)
         {
@@ -570,7 +534,7 @@ internal sealed class TimeAttackScene : IDisposable
                 _tickNumberFormat,
                 i.ToString(CultureInfo.InvariantCulture),
                 pos,
-                WithAlpha(color, 0.6f),
+                HudDraw.WithAlpha(color, 0.6f),
                 10f,
                 9f);
         }
@@ -584,7 +548,7 @@ internal sealed class TimeAttackScene : IDisposable
             _rpmLabelFormat,
             "×1000 r/min",
             new Vector2(Cx, Cy + RpmLabelDy),
-            WithAlpha(Primary, 0.45f),
+            HudDraw.WithAlpha(Primary, 0.45f),
             60f,
             7f);
 
@@ -593,7 +557,7 @@ internal sealed class TimeAttackScene : IDisposable
             _attackLabelFormat,
             "TIME ATTACK",
             new Vector2(Cx, Cy + AttackLabelDy),
-            WithAlpha(Primary, 0.65f),
+            HudDraw.WithAlpha(Primary, 0.65f),
             70f,
             8f);
     }
@@ -601,7 +565,7 @@ internal sealed class TimeAttackScene : IDisposable
     /// <summary>中央档位 84px 白 + 速度 42px 浅青 + km/h。</summary>
     private void DrawGearAndSpeed(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
     {
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearText.Format(packet.GearNumber) : "N";
         DrawCenteredText(target, _gearFormat, gearText, new Vector2(Cx, Cy + GearDy), GearWhite, 42f, 44f);
 
         string speedText = hasPacket
@@ -614,28 +578,9 @@ internal sealed class TimeAttackScene : IDisposable
             _kmhFormat,
             "km/h",
             new Vector2(Cx, Cy + KmhDy),
-            WithAlpha(SpeedMint, 0.55f),
+            HudDraw.WithAlpha(SpeedMint, 0.55f),
             26f,
             7f);
-    }
-
-    /// <summary>
-    /// 档位文本：0 →「N」、-1 →「R」、11（换挡中）沿用上一档。
-    /// 与 Rally King / 峠道 JDM 同一口径。
-    /// </summary>
-    private static string FormatGear(int gear)
-    {
-        if (gear == 0)
-        {
-            return "N";
-        }
-
-        if (gear < 0)
-        {
-            return "R";
-        }
-
-        return gear.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -649,32 +594,15 @@ internal sealed class TimeAttackScene : IDisposable
             return;
         }
 
-        float totalWidth = _speedStep * text.Length;
-        float startX = center.X - (totalWidth * 0.5f) + (_speedStep * 0.5f);
-
-        for (int i = 0; i < text.Length; i++)
-        {
-            float x = startX + (_speedStep * i);
-            DrawCenteredText(
-                target,
-                _speedFormat,
-                text[i].ToString(),
-                new Vector2(x, center.Y),
-                SpeedMint,
-                _speedStep * 0.5f,
-                SpeedSize * 0.6f);
-        }
+        HudDraw.FixedDigits(
+            target, text, _speedFormat, GetBrush(target, SpeedMint),
+            center.X, center.Y, _speedStep, SpeedSize * 0.6f, cellWidthScale: 0.5f);
     }
 
     // ── 绘制基础设施 ──
 
     private static Vector2 PointOn(float radius, float angleRad)
-        => new(Cx + (MathF.Cos(angleRad) * radius), Cy + (MathF.Sin(angleRad) * radius));
-
-    private static float Deg(float degrees) => degrees * MathF.PI / 180f;
-
-    private static Color4 WithAlpha(Color4 color, float alpha)
-        => new(color.R, color.G, color.B, Math.Clamp(alpha, 0f, 1f));
+        => HudDraw.PointOnRadians(Cx, Cy, radius, angleRad);
 
     private void DrawArc(
         ID2D1RenderTarget target,
@@ -692,40 +620,8 @@ internal sealed class TimeAttackScene : IDisposable
 
         // 弧几何每帧现建-销。与 Rally King 同理：实测给已有场景加几何缓存 draw 中位数没降，
         // 不值得为它引入角度量化（那会带来转速死区）。
-        using ID2D1PathGeometry geometry = BuildArcGeometry(target.Factory, Cx, Cy, radius, fromRad, toRad);
+        using ID2D1PathGeometry geometry = HudDraw.BuildArcGeometry(target.Factory, Cx, Cy, radius, fromRad, toRad);
         target.DrawGeometry(geometry, GetBrush(target, color), width, stroke);
-    }
-
-    private static ID2D1PathGeometry BuildArcGeometry(
-        ID2D1Factory factory,
-        float cx,
-        float cy,
-        float radius,
-        float fromRad,
-        float toRad)
-    {
-        ID2D1PathGeometry geometry = factory.CreatePathGeometry();
-        using ID2D1GeometrySink sink = geometry.Open();
-
-        Vector2 start = new(cx + (MathF.Cos(fromRad) * radius), cy + (MathF.Sin(fromRad) * radius));
-        sink.BeginFigure(start, FigureBegin.Hollow);
-
-        float sweep = toRad - fromRad;
-        bool isLargeArc = Math.Abs(sweep) > MathF.PI;
-
-        Vector2 end = new(cx + (MathF.Cos(toRad) * radius), cy + (MathF.Sin(toRad) * radius));
-        sink.AddArc(new ArcSegment
-        {
-            Point = end,
-            Size = new Size(radius, radius),
-            RotationAngle = 0f,
-            SweepDirection = sweep >= 0 ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
-            ArcSize = isLargeArc ? ArcSize.Large : ArcSize.Small,
-        });
-
-        sink.EndFigure(FigureEnd.Open);
-        sink.Close();
-        return geometry;
     }
 
     private void DrawCenteredText(
@@ -754,21 +650,7 @@ internal sealed class TimeAttackScene : IDisposable
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (_brushes.TryGetValue(key, out ID2D1SolidColorBrush? brush))
-        {
-            return brush;
-        }
-
-        brush = target.CreateSolidColorBrush(color);
-        _brushes[key] = brush;
-        return brush;
-    }
+        => _brushes.Get(target, color);
 
     private IDWriteTextFormat? CreateFormat(float size, FontWeight weight)
     {
@@ -789,49 +671,45 @@ internal sealed class TimeAttackScene : IDisposable
         return format;
     }
 
-    /// <summary>原型字族筛选：优先 Rajdhani（设计稿主字族），退到 Orbitron / 系统无衬线。</summary>
-    private static string? ResolveFamilyName(IDWriteFontCollection? collection)
+    private void EnsureTextFormats()
     {
-        if (collection is null)
-        {
-            return null;
-        }
-
-        string[] candidates = ["Rajdhani", "Rajdhani SemiBold", "Rajdhani Bold", "Orbitron", "D-DIN"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
+        _tickNumberFormat ??= CreateFormat(TickNumberSize, FontWeight.Bold);
+        _rpmLabelFormat ??= CreateFormat(RpmLabelSize, FontWeight.Bold);
+        _attackLabelFormat ??= CreateFormat(AttackLabelSize, FontWeight.Bold);
+        _gearFormat ??= CreateFormat(GearSize, FontWeight.Bold);
+        _speedFormat ??= CreateFormat(SpeedSize, FontWeight.Bold);
+        _kmhFormat ??= CreateFormat(KmhSize, FontWeight.Bold);
     }
 
-    private static float MeasureWidestDigit(IDWriteFactory? dwrite, IDWriteTextFormat? format)
+    /// <summary>设备资源失效时释放并置空所有与渲染目标绑定的资源；稳定档位与虚线动画相位保留。</summary>
+    internal void InvalidateDeviceResources()
     {
-        float widest = 0f;
-        for (char c = '0'; c <= '9'; c++)
+        _brushes.Dispose();
+        _dashGeometry?.Dispose();
+        _dashGeometry = null;
+        foreach (ID2D1StrokeStyle? style in _dashStyles)
         {
-            widest = Math.Max(widest, HudDraw.MeasureAdvance(dwrite, format, c.ToString()));
+            style?.Dispose();
         }
 
-        return widest > 0.1f ? widest : SpeedSize * 0.6f;
+        _dashStyles = [];
+        _flatStroke?.Dispose();
+        _flatStroke = null;
+        _tickNumberFormat?.Dispose();
+        _tickNumberFormat = null;
+        _rpmLabelFormat?.Dispose();
+        _rpmLabelFormat = null;
+        _attackLabelFormat?.Dispose();
+        _attackLabelFormat = null;
+        _gearFormat?.Dispose();
+        _gearFormat = null;
+        _speedFormat?.Dispose();
+        _speedFormat = null;
+        _kmhFormat?.Dispose();
+        _kmhFormat = null;
     }
 
-    // ⚠️ 这两个 StrokeStyle 由 Factory 创建后长期缓存，不能包 using —— Dispose 掉下一帧就崩。
-    private ID2D1StrokeStyle RoundStroke(ID2D1RenderTarget target)
-    {
-        _roundStroke ??= target.Factory.CreateStrokeStyle(new StrokeStyleProperties
-        {
-            StartCap = CapStyle.Round,
-            EndCap = CapStyle.Round,
-            DashCap = CapStyle.Round,
-        });
-        return _roundStroke;
-    }
-
+    // ⚠️ StrokeStyle 由 Factory 创建后长期缓存，不能包 using —— Dispose 掉下一帧就崩。
     private ID2D1StrokeStyle FlatStroke(ID2D1RenderTarget target)
     {
         _flatStroke ??= target.Factory.CreateStrokeStyle(new StrokeStyleProperties
@@ -845,28 +723,6 @@ internal sealed class TimeAttackScene : IDisposable
 
     public void Dispose()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
-        {
-            brush.Dispose();
-        }
-
-        _brushes.Clear();
-
-        foreach (ID2D1StrokeStyle? style in _dashStyles)
-        {
-            style?.Dispose();
-        }
-
-        _dashStyles = [];
-
-        _roundStroke?.Dispose();
-        _flatStroke?.Dispose();
-
-        _tickNumberFormat?.Dispose();
-        _rpmLabelFormat?.Dispose();
-        _attackLabelFormat?.Dispose();
-        _gearFormat?.Dispose();
-        _speedFormat?.Dispose();
-        _kmhFormat?.Dispose();
+        InvalidateDeviceResources();
     }
 }

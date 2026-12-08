@@ -39,6 +39,17 @@ internal static class ConfigCompatTests
         Harness.Case("C2 配置：未知字段（未来版本回退）不崩", UnknownFieldsIgnored);
         Harness.Case("C2 配置：废弃的 ShiftHintStyle=1(Vtec) 归一成 Off", LegacyVtecNormalized);
         Harness.Case("C2 配置：越界的 InstrumentStyle / HudAspectRatio 被夹回", OutOfRangeEnumsClamped);
+        Harness.Case("C2 配置：显式 null 的字符串 / Profile / 子模块归一为默认值", ExplicitNullsNormalized);
+        Harness.Case("C2 配置：原子写保留旧文件与 .bak，目标不存在也可写", AtomicWritePreservesPrevious);
+        Harness.Case("C2 配置：原子替换失败不损坏旧文件且返回 false", AtomicWriteFailureKeepsOldFile);
+        Harness.Case("C2 配置：坏 JSON 留档并优先回落 .bak", BrokenJsonRestoresBackup);
+    }
+
+    private static string CreateTestDirectory()
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "work", "config-compat", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        return directory;
     }
 
     /// <summary>
@@ -365,5 +376,141 @@ internal static class ConfigCompatTests
         var neg = new AppSettings { HudAspectRatio = -7 };
         SettingsStore.Normalize(neg);
         Harness.Equal("负的宽高比应夹到 0", neg.HudAspectRatio, 0);
+    }
+
+    private static void ExplicitNullsNormalized()
+    {
+        const string json = """
+        {
+          "TelemetryIp": null,
+          "HotkeyText": null,
+          "OverspeedSoundPath": null,
+          "Profile16By9": null,
+          "Profile16By10": {
+            "RingLayout": null,
+            "PerformanceLayout": { "X": 123.5 }
+          },
+          "ProfileCustom": { "EsLayout": null }
+        }
+        """;
+
+        AppSettings settings = DeserializeOrThrow(json);
+        SettingsStore.Normalize(settings);
+        AppSettings defaults = new();
+
+        Harness.True("显式 null 的 TelemetryIp 应取默认", settings.TelemetryIp == defaults.TelemetryIp);
+        Harness.True("显式 null 的 HotkeyText 应取默认", settings.HotkeyText == defaults.HotkeyText);
+        Harness.True("显式 null 的提示音路径应取默认", settings.OverspeedSoundPath == defaults.OverspeedSoundPath);
+        HudLayoutProfile profile = settings.Profile16By9
+            ?? throw new InvalidOperationException("Profile16By9 未归一");
+        Harness.True("整份 Profile 为 null 时全部子模块应补齐", AllModulesNonNull(profile));
+
+        HudLayoutProfile partial = settings.Profile16By10
+            ?? throw new InvalidOperationException("Profile16By10 未归一");
+        HudModuleLayout ring = partial.RingLayout
+            ?? throw new InvalidOperationException("RingLayout 未归一");
+        HudModuleLayout performance = partial.PerformanceLayout
+            ?? throw new InvalidOperationException("PerformanceLayout 缺失");
+        HudModuleLayout defaultsRing = defaults.Profile16By10.RingLayout;
+        Harness.Equal("单个子模块为 null 应取该模块默认 X", ring.X, defaultsRing.X);
+        Harness.Equal("单个子模块为 null 应取该模块默认 Y", ring.Y, defaultsRing.Y);
+        Harness.Equal("单个子模块为 null 应取该模块默认 WR", ring.WidthRatio, defaultsRing.WidthRatio);
+        Harness.Equal("非 null 子模块的用户坐标不能被默认值覆盖", performance.X, 123.5);
+        Harness.True("部分子模块为 null 时其它模块也应补齐", AllModulesNonNull(partial));
+        Harness.True("自定义比例的显式 null 子模块也应归一", AllModulesNonNull(
+            settings.ProfileCustom ?? throw new InvalidOperationException("ProfileCustom 未归一")));
+
+        // 同一份显式 null JSON 走真实 LoadFile 路径，保证不是只在测试里手工补默认。
+        string directory = CreateTestDirectory();
+        string path = Path.Combine(directory, "config.json");
+        File.WriteAllText(path, json);
+        AppSettings loaded = SettingsStore.Load(path);
+        Harness.True("真实加载路径也应把显式 null 字符串归一", loaded.TelemetryIp == defaults.TelemetryIp);
+        Harness.True("真实加载路径也应把显式 null Profile 归一", AllModulesNonNull(
+            loaded.Profile16By9 ?? throw new InvalidOperationException("Load 后 Profile16By9 仍为 null")));
+    }
+
+    private static bool AllModulesNonNull(HudLayoutProfile profile)
+    {
+        foreach (System.Reflection.PropertyInfo property in typeof(HudLayoutProfile).GetProperties())
+        {
+            if (property.PropertyType == typeof(HudModuleLayout) && property.GetValue(profile) is null)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void AtomicWritePreservesPrevious()
+    {
+        string directory = CreateTestDirectory();
+        string path = Path.Combine(directory, "config.json");
+
+        Harness.True("目标不存在时首次保存应成功", SettingsStore.Save(
+            new AppSettings { TelemetryPort = 30001 }, path));
+        Harness.Equal("首次保存内容应落盘", ReadPort(path), 30001);
+        Harness.True("首次保存不需要 .bak", !File.Exists(path + ".bak"));
+        Harness.True("首次保存不留下临时文件", Directory.GetFiles(directory, "*.tmp").Length == 0);
+
+        Harness.True("覆盖已有配置应成功", SettingsStore.Save(
+            new AppSettings { TelemetryPort = 30002 }, path));
+        Harness.Equal("覆盖后应读到新内容", ReadPort(path), 30002);
+        Harness.True("覆盖后应保留 .bak", File.Exists(path + ".bak"));
+        Harness.Equal(".bak 应保留上一版端口", ReadPort(path + ".bak"), 30001);
+        Harness.True("覆盖后不留下临时文件", Directory.GetFiles(directory, "*.tmp").Length == 0);
+    }
+
+    private static void AtomicWriteFailureKeepsOldFile()
+    {
+        string directory = CreateTestDirectory();
+        string path = Path.Combine(directory, "config.json");
+        File.WriteAllText(path, """{ "TelemetryPort": 30003 }""");
+
+        // 用同名目录占住目标，让 File.Replace 在替换阶段失败（临时文件写入本身成功）。
+        string blockedPath = Path.Combine(directory, "blocked.json");
+        Directory.CreateDirectory(blockedPath);
+        Harness.False("替换失败时 Save 应返回 false", SettingsStore.Save(
+            new AppSettings { TelemetryPort = 30004 }, blockedPath));
+
+        // 对真实旧文件制造替换失败：把 .bak 占成目录，File.Replace 无法生成备份。
+        string backupBlockedPath = Path.Combine(directory, "backup-blocked.json");
+        File.WriteAllText(backupBlockedPath, """{ "TelemetryPort": 30005 }""");
+        Directory.CreateDirectory(backupBlockedPath + ".bak");
+        Harness.False(".bak 无法创建时 Save 应返回 false", SettingsStore.Save(
+            new AppSettings { TelemetryPort = 30006 }, backupBlockedPath));
+        Harness.Equal("替换失败不能截断旧文件", ReadPort(backupBlockedPath), 30005);
+        Harness.True("替换失败后旧文件仍在", File.Exists(backupBlockedPath));
+        Harness.True("替换失败不留下临时文件", Directory.GetFiles(directory, "*.tmp").Length == 0);
+    }
+
+    private static void BrokenJsonRestoresBackup()
+    {
+        string directory = CreateTestDirectory();
+        string path = Path.Combine(directory, "config.json");
+        File.WriteAllText(path, "{ 坏 JSON ");
+        File.WriteAllText(path + ".bak", """{ "TelemetryPort": 30007, "HotkeyText": "F7" }""");
+
+        AppSettings restored = SettingsStore.Load(path);
+        Harness.Equal("坏 JSON 应优先从 .bak 恢复端口", restored.TelemetryPort, 30007);
+        Harness.True("坏 JSON 应优先从 .bak 恢复热键", restored.HotkeyText == "F7");
+        string[] corruptFiles = Directory.GetFiles(directory, "config.json.corrupt-*");
+        Harness.True("坏 JSON 应留档为 .corrupt-时间戳", corruptFiles.Length == 1);
+        Harness.True("坏 JSON 留档应保留原始损坏内容", corruptFiles.Length == 1
+            && File.ReadAllText(corruptFiles[0]) == "{ 坏 JSON ");
+
+        string noBackup = Path.Combine(directory, "no-backup.json");
+        File.WriteAllText(noBackup, "{ 另一个坏 JSON ");
+        AppSettings fallback = SettingsStore.Load(noBackup);
+        AppSettings defaults = new();
+        Harness.Equal("无可用 .bak 时坏 JSON 回落默认端口", fallback.TelemetryPort, defaults.TelemetryPort);
+        Harness.True("无可用 .bak 时仍应留档坏文件", Directory.GetFiles(directory, "no-backup.json.corrupt-*").Length == 1);
+    }
+
+    private static int ReadPort(string path)
+    {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+        return document.RootElement.GetProperty("TelemetryPort").GetInt32();
     }
 }

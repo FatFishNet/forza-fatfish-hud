@@ -5,7 +5,7 @@ namespace ForzaOverlay.Tools.Verify;
 /// <summary>
 /// 用**与 HUD 完全相同的方式**枚举窗口，验证模拟窗口真的能被找到。
 /// <para>
-/// 为什么不能只信 <see cref="FakeGameWindow.IsRecognizable"/>：
+/// 为什么不能只信 FakeGameWindow 的识别检查：
 /// 那次实跑自检说自己通过了（可见、标题非空），但 HUD 日志仍然写
 /// 「GPU HUD 隐藏：未识别到游戏窗口」—— 说明两条判定路径有差异。
 /// 与其猜，不如按 HUD 的原始逻辑跑一遍：`EnumWindows` + `IsWindowVisible`

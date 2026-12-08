@@ -26,7 +26,7 @@ namespace ForzaOverlay.App.Rendering;
 /// <para>
 /// **本仪表没有呼吸辉光、没有扬尘粒子动画**（2026-12-02 用户要求：
 /// 「仪表以外的动画都不要，纯属浪费性能」）。唯一随时间变化的是红区爆闪，
-/// 而且它是**离散闪烁**不是连续插值，由 <see cref="RallyBlink"/> 单独驱动。
+/// 而且它是**离散闪烁**不是连续插值，由 <see cref="_blinkPhase"/> 与 <see cref="BlinkHz"/> 单独驱动。
 /// </para>
 /// </summary>
 internal sealed class RallyKingScene : IDisposable
@@ -165,16 +165,17 @@ internal sealed class RallyKingScene : IDisposable
     private readonly IDWriteFontCollection? _fonts;
     private readonly string _family;
 
-    private readonly IDWriteTextFormat? _gearFormat;
-    private readonly IDWriteTextFormat? _speedFormat;
-    private readonly IDWriteTextFormat? _gearLabelFormat;
-    private readonly IDWriteTextFormat? _kmhFormat;
-    private readonly IDWriteTextFormat? _rpmLabelFormat;
-    private readonly IDWriteTextFormat? _tickNumberFormat;
-    private readonly IDWriteTextFormat? _boostValueFormat;
-    private readonly IDWriteTextFormat? _boostTickFormat;
+    private IDWriteTextFormat? _gearFormat;
+    private IDWriteTextFormat? _speedFormat;
+    private IDWriteTextFormat? _gearLabelFormat;
+    private IDWriteTextFormat? _kmhFormat;
+    private IDWriteTextFormat? _rpmLabelFormat;
+    private IDWriteTextFormat? _tickNumberFormat;
+    private IDWriteTextFormat? _boostValueFormat;
+    private IDWriteTextFormat? _boostTickFormat;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearText = new(neutralIsN: true, initialGear: 0);
 
     /// <summary>
     /// 数值的**定宽格宽**（构造期按字体实测一次）。
@@ -188,19 +189,9 @@ internal sealed class RallyKingScene : IDisposable
     private float _digitCell;
 
     /// <summary>
-    /// <summary>
     /// 速度数字的**步进宽度**（构造期按 `_speedFormat` 实测）。
     /// </summary>
     private float _speedStep;
-
-    /// <summary>
-    /// 增压读数的**步进宽度**（构造期按 `_boostValueFormat` 实测）。
-    /// <para>
-    /// ⚠️ **必须单独量**：速度字号 38px、增压字号 15.4px，差 2.5 倍。
-    /// 2026-12-02 我错用了速度的 `_digitCell` 去排增压读数，
-    /// 结果 `+0.00` 被摊成 `+ 0 . 0 0` —— 字距是按 38px 字号算的，对 15.4px 的字太宽了。
-    /// </para>
-    /// </summary>
 
     /// <summary>
     /// 增压读数的**逐字符格宽**（符号 / 数字 / 小数点各一种，构造期实测一次）。
@@ -208,8 +199,6 @@ internal sealed class RallyKingScene : IDisposable
     /// 使用 —— 这是项目 2026-11-26 为增压读数专门定的方案，总宽恒定且字距均匀。
     /// </summary>
     private float[] _boostCells = [];
-
-    /// <summary>增压读数字符数：符号 + 1 位整数 + 小数点 + 2 位小数 = 5（恒为 5）。</summary>
 
     /// <summary>
     /// 螺栓盘的 4 颗装饰螺柱位置，构造期算一次（角度恒定，每帧不变）。
@@ -220,7 +209,7 @@ internal sealed class RallyKingScene : IDisposable
     {
         _dwrite = dwrite;
         _fonts = customFonts;
-        _family = FindFamilyName(customFonts) ?? "Rajdhani";
+        _family = HudDraw.ResolveFamilyName(customFonts, HudDraw.NumberFontCandidates) ?? "Rajdhani";
 
         _gearFormat = CreateFormat(GearSize, FontWeight.Bold);
         _speedFormat = CreateFormat(SpeedSize, FontWeight.Bold);
@@ -238,11 +227,43 @@ internal sealed class RallyKingScene : IDisposable
 
         // 定宽步进：**每个字号各量各的**，不能混用（速度 38px vs 增压 15.4px）。
         // 系数 1.0 = 字体自然 advance，逐格居中即等宽数字。
-        _digitCell = MeasureWidestDigit(dwrite, _speedFormat);
+        _digitCell = HudDraw.MeasureWidestDigit(dwrite, _speedFormat, SpeedSize);
         _speedStep = _digitCell * DigitStepRatio;
 
         // 增压读数定槽：符号格 / 数字格 / 小数点格各用自己的实测宽度。
         _boostCells = HudDraw.BuildSignedCells(dwrite, _boostValueFormat, HudDraw.BoostDecimals, BoostValueSize);
+    }
+
+    /// <summary>
+    /// 释放并清空设备相关资源；文字格式在后续绘制时按原参数懒重建。
+    /// 保留字体集合、实测槽宽、螺栓坐标及稳定档位状态，重复调用安全。
+    /// </summary>
+    internal void InvalidateDeviceResources()
+    {
+        _brushes.Dispose();
+
+        _roundStroke?.Dispose();
+        _flatStroke?.Dispose();
+        _roundStroke = null;
+        _flatStroke = null;
+
+        _gearFormat?.Dispose();
+        _speedFormat?.Dispose();
+        _gearLabelFormat?.Dispose();
+        _kmhFormat?.Dispose();
+        _rpmLabelFormat?.Dispose();
+        _tickNumberFormat?.Dispose();
+        _boostValueFormat?.Dispose();
+        _boostTickFormat?.Dispose();
+
+        _gearFormat = null;
+        _speedFormat = null;
+        _gearLabelFormat = null;
+        _kmhFormat = null;
+        _rpmLabelFormat = null;
+        _tickNumberFormat = null;
+        _boostValueFormat = null;
+        _boostTickFormat = null;
     }
 
     /// <summary>
@@ -260,24 +281,6 @@ internal sealed class RallyKingScene : IDisposable
     /// </summary>
     private const float DigitStepRatio = 1.0f;
 
-    /// <summary>
-    /// 量 0~9 里最宽的字符宽度。
-    /// <para>
-    /// ⚠️ **必须把 <paramref name="dwrite"/> 传进去** —— `MeasureAdvance` 在 dwrite 为 null 时
-    /// 直接返回 0，步进会全变 0、文字挤成一坨或不显示。2026-12-02 这里差点写错。
-    /// </para>
-    /// </summary>
-    private static float MeasureWidestDigit(IDWriteFactory? dwrite, IDWriteTextFormat? format)
-    {
-        float widest = 0f;
-        for (char c = '0'; c <= '9'; c++)
-        {
-            widest = Math.Max(widest, HudDraw.MeasureAdvance(dwrite, format, c.ToString()));
-        }
-
-        return widest;
-    }
-
     // ── 字号（原型值）──
 
     private const float GearSize = 74f;
@@ -289,26 +292,6 @@ internal sealed class RallyKingScene : IDisposable
     private const float BoostValueSize = 15.4f;
     private const float BoostTickSize = 8.5f;
 
-    /// <summary>原型字族筛选：优先 Rajdhani（设计稿主字族），退到系统无衬线。</summary>
-    private static string? FindFamilyName(IDWriteFontCollection? collection)
-    {
-        if (collection is null)
-        {
-            return null;
-        }
-
-        string[] candidates = ["Rajdhani", "Rajdhani SemiBold", "Rajdhani Bold", "Orbitron"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
     internal void Draw(
         ID2D1RenderTarget target,
         HudModuleLayout layout,
@@ -316,6 +299,7 @@ internal sealed class RallyKingScene : IDisposable
         bool hasPacket,
         ShiftPointLearner learner,
         float maxRpm,
+        bool hasBoost,
         bool useLearnedRedline,
         int viewportX,
         int viewportY,
@@ -323,15 +307,21 @@ internal sealed class RallyKingScene : IDisposable
         int viewportHeight,
         double deltaSeconds)
     {
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.35f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRatio = ResolveRedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = spanRpm > 1f
+            ? HudDraw.RedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline)
+            : 0.75f;
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
-        float boostValue = hasPacket ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
+        // 判为无增压车（自吸）时增压恒为 0.00 —— 游戏对自吸车填的是垃圾值
+        // （实测 −1.01 bar ≈ −14.65 psi，比绝对真空还深，物理上不成立）。
+        float boostValue = hasPacket && hasBoost ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
 
         _blinkPhase += (float)deltaSeconds * BlinkHz;
 
@@ -347,42 +337,6 @@ internal sealed class RallyKingScene : IDisposable
         DrawBoostGauge(target, boostValue);
 
         target.Transform = caller;
-    }
-
-    /// <summary>
-    /// 转速量程：按千转向上取整（7500→8 千转），夹在 4~16。
-    /// 与 ES / 极简弧环 / 咬地鲨各自维护一份 —— 单表按整数千转标数字，零头量程没法标刻度。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    /// <summary>
-    /// 红区起点比例（占表盘量程 <paramref name="spanRpm"/>，可直接当环比例用）。
-    /// <para>
-    /// learner 返回的是「占 maxRpm」的比例，必须乘 maxRpm 换成真实转速、再除以量程。
-    /// 两个分母不同（9500 转车的 spanRpm 是 10000），直接拿返回值当比例会把红区抬高约 4.3pp。
-    /// 照抄 <see cref="AltezzaScene"/> 的写法，不要自己再推一遍。
-    /// </para>
-    /// </summary>
-    private static float ResolveRedlineRatio(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
-        {
-            return 0.75f;
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm) / spanRpm;
     }
 
     /// <summary>
@@ -417,15 +371,15 @@ internal sealed class RallyKingScene : IDisposable
         bool shouldBlink = rpmRatio >= blinkStart && blinkOn;
 
         // 红区起点的**实际角度**：整条弧按比例取，不吸附到段边界。
-        float redAngle = Deg(StartAngleDeg) + (Deg(SweepDeg) * redlineRatio);
+        float redAngle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * redlineRatio);
 
         for (int i = 0; i < SegmentCount; i++)
         {
-            float a0 = Deg(StartAngleDeg) + Deg(SweepDeg) * ((float)i / SegmentCount) + SegmentGapRad;
-            float a1 = Deg(StartAngleDeg) + Deg(SweepDeg) * ((float)(i + 1) / SegmentCount) - SegmentGapRad;
+            float a0 = HudDraw.Radians(StartAngleDeg) + HudDraw.Radians(SweepDeg) * ((float)i / SegmentCount) + SegmentGapRad;
+            float a1 = HudDraw.Radians(StartAngleDeg) + HudDraw.Radians(SweepDeg) * ((float)(i + 1) / SegmentCount) - SegmentGapRad;
 
             // 暗底：每段都画满，未点亮就是它。
-            DrawArc(target, DialR, a0, a1, SegTrack, SegRingWidth, FlatStroke(target));
+            DrawArc(target, DialR, a0, a1, SegTrack, SegRingWidth);
 
             float segFill = Math.Clamp((rpmRatio - ((float)i / SegmentCount)) * SegmentCount, 0f, 1f);
             if (segFill <= 0f)
@@ -441,15 +395,15 @@ internal sealed class RallyKingScene : IDisposable
 
             if (amberEnd > a0)
             {
-                DrawArc(target, DialR, a0, amberEnd, SegAmber, SegRingWidth, FlatStroke(target));
+                DrawArc(target, DialR, a0, amberEnd, SegAmber, SegRingWidth);
             }
 
             if (aEnd > redStart)
             {
                 Color4 red = shouldBlink
-                    ? WithAlpha(SegRed, SegRed.A * BlinkDimAlpha)
+                    ? HudDraw.WithAlpha(SegRed, SegRed.A * BlinkDimAlpha)
                     : SegRed;
-                DrawArc(target, DialR, redStart, aEnd, red, SegRingWidth, FlatStroke(target));
+                DrawArc(target, DialR, redStart, aEnd, red, SegRingWidth);
             }
         }
     }
@@ -498,7 +452,7 @@ internal sealed class RallyKingScene : IDisposable
         for (int i = 0; i <= steps; i++)
         {
             float fraction = (float)i / steps;
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * fraction);
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * fraction);
             bool isMajor = i % TickMajorEvery == 0;
             float len = isMajor ? TickLenMajor : TickLenMinor;
 
@@ -539,7 +493,7 @@ internal sealed class RallyKingScene : IDisposable
         for (int i = 0; i <= top; i++)
         {
             float fraction = (float)i / top;
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * fraction);
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * fraction);
             Vector2 pos = PointOn(NumberR, angle);
 
             bool inRed = fraction >= redlineRatio;
@@ -560,7 +514,7 @@ internal sealed class RallyKingScene : IDisposable
     /// </summary>
     private void DrawGearAndSpeed(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
     {
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearText.Format(packet.GearNumber) : "N";
         string speedText = hasPacket
             ? ((int)MathF.Round(packet.SpeedKmh)).ToString(CultureInfo.InvariantCulture)
             : "0";
@@ -604,22 +558,10 @@ internal sealed class RallyKingScene : IDisposable
             return;
         }
 
-        float totalWidth = text.Length * _speedStep;
-        float startX = center.X - (totalWidth / 2f);
-
-        for (int i = 0; i < text.Length; i++)
-        {
-            HudDraw.CenteredText(
-                target,
-                text[i].ToString(),
-                format,
-                GetBrush(target, color),
-                startX + (i * _speedStep) + (_speedStep / 2f),
-                center.Y,
-                // 矩形给足 —— 给正好格宽会把 38px 的字裁掉（实测速度数字整个消失）。
-                _speedStep * 2f,
-                60f);
-        }
+        // 矩形宽度仍为原标定的两倍槽宽，避免比例字体被裁。
+        HudDraw.FixedDigits(
+            target, text, format, GetBrush(target, color),
+            center.X, center.Y, _speedStep, 60f, 2f);
     }
 
     /// <summary>
@@ -635,7 +577,7 @@ internal sealed class RallyKingScene : IDisposable
     /// </summary>
     private void DrawBoostGauge(ID2D1RenderTarget target, float boost)
     {
-        float bx = Cx + (MathF.Cos(Deg(StartAngleDeg)) * BoostDistance) - BoostShiftX;
+        float bx = Cx + (MathF.Cos(HudDraw.Radians(StartAngleDeg)) * BoostDistance) - BoostShiftX;
         float by = Cy + DialR - BoostR - BoostShiftY;
 
         target.FillEllipse(
@@ -651,7 +593,7 @@ internal sealed class RallyKingScene : IDisposable
         // 5 格 = 4 等分 → -1 / 0 / 1 / 2 / 3 bar，每格 1.0 bar。
         for (int i = 0; i <= 4; i++)
         {
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * (i / 4f));
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * (i / 4f));
             Vector2 outer = PointOnFrom(bx, by, BoostR - 6.6f, angle);
             Vector2 inner = PointOnFrom(bx, by, BoostR - 13.2f, angle);
             target.DrawLine(outer, inner, GetBrush(target, BoostTickColor), 2.3f);
@@ -659,19 +601,19 @@ internal sealed class RallyKingScene : IDisposable
 
         // 0 bar 分界线：真空段与正压段交界，更长更亮。
         {
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * BoostZeroFraction);
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * BoostZeroFraction);
             Vector2 outer = PointOnFrom(bx, by, BoostR - 4.4f, angle);
             Vector2 inner = PointOnFrom(bx, by, BoostR - 15.4f, angle);
             target.DrawLine(outer, inner, GetBrush(target, BoostZeroColor), 2.8f);
         }
 
         // 底环：整圈 270° 淡底。
-        DrawArcFrom(target, bx, by, BoostArcR, Deg(StartAngleDeg),
-            Deg(StartAngleDeg) + Deg(SweepDeg), BoostTrack, BoostArcWidth);
+        DrawArcFrom(target, bx, by, BoostArcR, HudDraw.Radians(StartAngleDeg),
+            HudDraw.Radians(StartAngleDeg) + HudDraw.Radians(SweepDeg), BoostTrack, BoostArcWidth);
 
-        float zeroAngle = Deg(StartAngleDeg) + (Deg(SweepDeg) * BoostZeroFraction);
+        float zeroAngle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * BoostZeroFraction);
         float boostFraction = Math.Clamp((boost - BoostMin) / (BoostMax - BoostMin), 0f, 1f);
-        float valueAngle = Deg(StartAngleDeg) + (Deg(SweepDeg) * boostFraction);
+        float valueAngle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * boostFraction);
 
         if (boost < 0f)
         {
@@ -685,7 +627,7 @@ internal sealed class RallyKingScene : IDisposable
         // 量程数字 -1 / 0 / 1 / 2 / 3，放在刻度内圈、指针尖以内，指针扫过不会压字。
         for (int i = 0; i <= 4; i++)
         {
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * (i / 4f));
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * (i / 4f));
             Vector2 pos = PointOnFrom(bx, by, BoostR - 24f, angle);
             Color4 color = i == 1 ? BoostZeroColor : BoostTickNumber;
             DrawCenteredText(target, _boostTickFormat, (i - 1).ToString(CultureInfo.InvariantCulture), pos, color);
@@ -767,41 +709,13 @@ internal sealed class RallyKingScene : IDisposable
     private static string FormatBoost(float boost)
         => HudDraw.Signed(boost, HudDraw.BoostDecimals);
 
-    /// <summary>档位文本：0 → N、-1 → R、11 → 沿用上一档（换挡中）。</summary>
-    private string _stableGearText = "N";
-    private int _lastGear = int.MinValue;
-
-    private string FormatGear(int gearNumber)
-    {
-        // 档位 11 表示「换挡中」，绘制侧一律沿用上一档；单帧发 11 只会读到初值。
-        if (gearNumber is >= 1 and <= 10)
-        {
-            _stableGearText = gearNumber.ToString(CultureInfo.InvariantCulture);
-            _lastGear = gearNumber;
-        }
-        else if (gearNumber == 0)
-        {
-            _stableGearText = "N";
-            _lastGear = 0;
-        }
-        else if (gearNumber < 0)
-        {
-            _stableGearText = "R";
-            _lastGear = gearNumber;
-        }
-
-        return _stableGearText;
-    }
-
     // ── 绘制原语 ──
 
-    private static float Deg(float degrees) => degrees * MathF.PI / 180f;
-
     private static Vector2 PointOn(float radius, float angleRad)
-        => new(Cx + (MathF.Cos(angleRad) * radius), Cy + (MathF.Sin(angleRad) * radius));
+        => HudDraw.PointOnRadians(Cx, Cy, radius, angleRad);
 
     private static Vector2 PointOnFrom(float cx, float cy, float radius, float angleRad)
-        => new(cx + (MathF.Cos(angleRad) * radius), cy + (MathF.Sin(angleRad) * radius));
+        => HudDraw.PointOnRadians(cx, cy, radius, angleRad);
 
     private void DrawArc(
         ID2D1RenderTarget target,
@@ -809,8 +723,7 @@ internal sealed class RallyKingScene : IDisposable
         float fromRad,
         float toRad,
         Color4 color,
-        float width,
-        ID2D1StrokeStyle stroke)
+        float width)
     {
         DrawArcFrom(target, Cx, Cy, radius, fromRad, toRad, color, width);
     }
@@ -834,41 +747,8 @@ internal sealed class RallyKingScene : IDisposable
         //    实测（2026-12-01）给东京霓虹加角度量化几何缓存后 draw 中位数一点没降，
         //    而量化会引入转速死区。本仪表每帧弧段更多（28+），但同理不值得缓存；
         //    真要优化应先量，不要凭「别处这样做」就搬。
-        using ID2D1PathGeometry geometry = BuildArcGeometry(target.Factory, cx, cy, radius, fromRad, toRad);
+        using ID2D1PathGeometry geometry = HudDraw.BuildArcGeometry(target.Factory, cx, cy, radius, fromRad, toRad);
         target.DrawGeometry(geometry, GetBrush(target, color), width, FlatStroke(target));
-    }
-
-    private static ID2D1PathGeometry BuildArcGeometry(
-        ID2D1Factory factory,
-        float cx,
-        float cy,
-        float radius,
-        float fromRad,
-        float toRad)
-    {
-        bool clockwise = toRad >= fromRad;
-        float span = Math.Abs(toRad - fromRad);
-
-        Vector2 start = new(cx + (MathF.Cos(fromRad) * radius), cy + (MathF.Sin(fromRad) * radius));
-        Vector2 end = new(cx + (MathF.Cos(toRad) * radius), cy + (MathF.Sin(toRad) * radius));
-
-        ID2D1PathGeometry geometry = factory.CreatePathGeometry();
-        using (ID2D1GeometrySink sink = geometry.Open())
-        {
-            sink.BeginFigure(start, FigureBegin.Hollow);
-            sink.AddArc(new ArcSegment
-            {
-                Point = end,
-                Size = new Vortice.Mathematics.Size(radius, radius),
-                RotationAngle = 0f,
-                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
-                ArcSize = span > MathF.PI ? ArcSize.Large : ArcSize.Small,
-            });
-            sink.EndFigure(FigureEnd.Open);
-            sink.Close();
-        }
-
-        return geometry;
     }
 
     private void DrawNeedle(
@@ -910,21 +790,7 @@ internal sealed class RallyKingScene : IDisposable
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (_brushes.TryGetValue(key, out ID2D1SolidColorBrush? cached))
-        {
-            return cached;
-        }
-
-        ID2D1SolidColorBrush brush = target.CreateSolidColorBrush(color);
-        _brushes[key] = brush;
-        return brush;
-    }
+        => _brushes.Get(target, color);
 
     private ID2D1StrokeStyle? _roundStroke;
     private ID2D1StrokeStyle? _flatStroke;
@@ -943,8 +809,17 @@ internal sealed class RallyKingScene : IDisposable
         return _flatStroke;
     }
 
-    private static Color4 WithAlpha(Color4 color, float alpha)
-        => new(color.R, color.G, color.B, Math.Clamp(alpha, 0f, 1f));
+    private void EnsureTextFormats()
+    {
+        _gearFormat ??= CreateFormat(GearSize, FontWeight.Bold);
+        _speedFormat ??= CreateFormat(SpeedSize, FontWeight.Bold);
+        _gearLabelFormat ??= CreateFormat(GearLabelSize, FontWeight.Bold);
+        _kmhFormat ??= CreateFormat(KmhSize, FontWeight.Bold);
+        _rpmLabelFormat ??= CreateFormat(RpmLabelSize, FontWeight.Bold);
+        _tickNumberFormat ??= CreateFormat(TickNumberSize, FontWeight.Bold);
+        _boostValueFormat ??= CreateFormat(BoostValueSize, FontWeight.Bold);
+        _boostTickFormat ??= CreateFormat(BoostTickSize, FontWeight.Bold);
+    }
 
     private IDWriteTextFormat? CreateFormat(float size, FontWeight weight)
     {
@@ -1015,6 +890,7 @@ internal sealed class RallyKingScene : IDisposable
     private static readonly Color4 BoostFaceStroke = new(0xFF / 255f, 0xB0 / 255f, 0x2E / 255f, 0.4f);
 
     private static readonly Color4 BoostTickColor = new(0xFF / 255f, 0xE0 / 255f, 0xB0 / 255f, 0.7f);
+
     private static readonly Color4 BoostZeroColor = new(0xFF / 255f, 0xE0 / 255f, 0xB0 / 255f, 1f);
     private static readonly Color4 BoostTrack = new(1f, 1f, 1f, 0.12f);
 
@@ -1033,23 +909,6 @@ internal sealed class RallyKingScene : IDisposable
 
     public void Dispose()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
-        {
-            brush.Dispose();
-        }
-
-        _brushes.Clear();
-
-        _roundStroke?.Dispose();
-        _flatStroke?.Dispose();
-
-        _gearFormat?.Dispose();
-        _speedFormat?.Dispose();
-        _gearLabelFormat?.Dispose();
-        _kmhFormat?.Dispose();
-        _rpmLabelFormat?.Dispose();
-        _tickNumberFormat?.Dispose();
-        _boostValueFormat?.Dispose();
-        _boostTickFormat?.Dispose();
+        InvalidateDeviceResources();
     }
 }

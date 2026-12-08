@@ -1,15 +1,16 @@
-namespace ForzaOverlay.Core.Learning;
-
 using System.Globalization;
 using System.Text.Json;
+using ForzaOverlay.Core.Configuration;
 using ForzaOverlay.Core.Logging;
 using ForzaOverlay.Core.Telemetry;
+
+namespace ForzaOverlay.Core.Learning;
 
 /// <summary>
 /// 从遥测学习换挡相关数据：断油转速（WOT 锯齿平台）与直线升挡点。
 /// 只依赖遥测，不读取游戏文件；学习结果按车/调校指纹缓存到 data/shift-learning.json。
 /// </summary>
-public sealed class ShiftPointLearner
+public sealed class ShiftPointLearner : IDisposable
 {
     /// <summary>学不到断油点时使用的红区起点比例（占最大转速）。</summary>
     public const double FallbackRedlineRatio = 0.80;
@@ -43,6 +44,12 @@ public sealed class ShiftPointLearner
 
     /// <summary>最佳换挡 = 断油点 × 该系数。</summary>
     public const double ShiftFactor = 0.98;
+
+    /// <summary>写盘失败后的重试间隔；避免磁盘持续不可写时把 CPU 吃满。</summary>
+    private const int SaveRetryDelayMs = 200;
+
+    /// <summary>退出时等待落盘的上限；超过就放弃并保留失败快照，绝不挂住退出流程。</summary>
+    private static readonly TimeSpan FlushTimeout = TimeSpan.FromSeconds(2);
 
     private const double WotThreshold = 0.85;
     private const double CutSawAmplitudeRpmHigh = 100.0;
@@ -110,7 +117,7 @@ public sealed class ShiftPointLearner
     /// 1 档断油采样的**额外**滑移限制（比全档位阈值更严）。
     /// <para>
     /// 1 档齿比最密、扭矩放大最多，轮胎最容��空转，所以一直是单独收紧的
-    /// （旧实现就是 `GearNumber == 1 && slip > 1.2`）。
+    /// （旧实现就是 <c>GearNumber == 1 &amp;&amp; slip &gt; 1.2</c>）。
     /// 2026-12-01 把断油滑移闸推广到全档位时，**千万不要把这条一起放宽到
     /// <see cref="ShiftSamplingSlip"/>(1.5)** —— 那是把 1 档的限制变松，实测
     /// `MaxWotRpm` 会爬到 98.4% 再次锁死红区。两条是「并集」关系，取更严的那个。
@@ -165,8 +172,6 @@ public sealed class ShiftPointLearner
 
     private sealed class ShiftPointProfile
     {
-        public double EngineMaxRpm { get; set; }
-
         /// <summary>最近一次样本的中位数（便于查看/兼容旧数据）。</summary>
         public double? CutRpm { get; set; }
 
@@ -193,11 +198,17 @@ public sealed class ShiftPointLearner
 
     private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
 
-    private readonly string _storageDirectory;
     private readonly string _storagePath;
     private readonly object _gate = new();
     private readonly Dictionary<string, ShiftPointProfile> _profiles = new(StringComparer.Ordinal);
     private readonly Queue<(double Rpm, double SpeedKmh, long Tick)> _cutWindow = new();
+
+    private readonly object _saveGate = new();
+    private Task _saveTask = Task.CompletedTask;
+    private Dictionary<string, ShiftPointProfile>? _pendingSnapshot;
+    private Dictionary<string, ShiftPointProfile>? _failedSnapshot;
+    private bool _shutdownRequested;
+    private bool _disposed;
 
     private long _lastSaveTick;
     private long _lastUpdateTick;
@@ -228,17 +239,6 @@ public sealed class ShiftPointLearner
     private double _gearPeakRpm;
 
     /// <summary>
-    /// 上一次打日志时的原始档位号（含 11 / 0 / -1），只为「换挡中」诊断行去重。
-    /// <para>
-    /// **当前无人读写** —— 用它的那段日志已在 2026-11-30 注释停用（原因见 `Update()` 末尾）。
-    /// 保留字段是为了取消注释即可恢复，不必再造一遍。
-    /// </para>
-    /// </summary>
-#pragma warning disable CS0414 // 诊断日志停用后暂时没有写入方，恢复那段代码即可消警
-    private int _lastLoggedGear = int.MinValue;
-#pragma warning restore CS0414
-
-    /// <summary>
     /// 最近 <see cref="SteerHistoryMs"/> 内的「转向绝对值峰值」。
     /// <para>
     /// 升档那一帧的转向**不可信**：自动挡在弯中会压住不升档，等回直线才升 ——
@@ -257,7 +257,6 @@ public sealed class ShiftPointLearner
 
     public ShiftPointLearner(string storageDirectory)
     {
-        _storageDirectory = storageDirectory;
         _storagePath = Path.Combine(storageDirectory, "shift-learning.json");
         Load();
     }
@@ -297,8 +296,18 @@ public sealed class ShiftPointLearner
             _steerHistory.Dequeue();
         }
 
+        string[] pendingLogs;
+        Dictionary<string, ShiftPointProfile>? saveSnapshot = null;
+        int logCount;
         lock (_gate)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            pendingLogs = new string[5];
+            logCount = 0;
             // ⚠️ 换车判定必须**先于** BuildKey，且**不能**靠档案键 —— 档案键里含量程，
             // 而量程又要靠这个判定来重置，互相依赖会死锁（2026-12-02 踩过）。
             // 这里只用不含量程的车辆身份字段。
@@ -348,14 +357,27 @@ public sealed class ShiftPointLearner
                 profile.MaxGearSeen = packet.GearNumber;
             }
 
-            ObserveCut(packet, tickMs, profile);
-            ObserveUpshift(packet, profile);
+            ObserveCut(packet, tickMs, profile, ref pendingLogs, ref logCount);
+            ObserveUpshift(packet, profile, ref pendingLogs, ref logCount);
 
             if (tickMs - _lastSaveTick > SaveIntervalMs)
             {
                 _lastSaveTick = tickMs;
-                Save();
+                // 深复制必须在 _gate 内完成，序列化和磁盘 I/O 交给锁外的后台工作线程。
+                saveSnapshot = CloneProfilesLocked();
             }
+        }
+
+        if (saveSnapshot is not null)
+        {
+            QueueBackgroundSave(saveSnapshot);
+        }
+
+        // 诊断文件逐行开关并会等待自身锁，绝不能占用学习状态锁或渲染线程。
+        for (int i = 0; i < logCount; i++)
+        {
+            string logMessage = pendingLogs[i];
+            Task.Run(() => Diagnostics.Write(logMessage));
         }
 
         // 只记录有效前进档（1~10）；0/-1（空档/倒挡）和 11（换挡中）都不算。
@@ -387,30 +409,6 @@ public sealed class ShiftPointLearner
             _lastSlip = AverageSlip(packet);
         }
 
-        // 【已停用 2026-11-30】换挡中（11）的逐帧诊断日志，保留代码备查，不再执行。
-        //
-        // 当初为什么加：旧日志只打 1~10 档，把 11（换挡中）整段藏掉了，
-        // 于是「换挡中间隔了几帧」「峰值帧是不是被漏掉了」从日志里根本判不出来 ——
-        // 而这正是自动挡红区偏低那张案子里唯一没被排除的不确定性。
-        // 加上之后确实派上了用场：实测 3960 的峰值 8436 与帧值 7868 相差 568 转，
-        // 证实峰值帧在换挡过程中会被整帧漏掉，也就此确认了「档内峰值」修法方向正确。
-        //
-        // 为什么又关掉：`Diagnostics.Write` 每次调用都会开关一次文件（见 AGENTS §12 的同一条教训），
-        // 而这段是**逐次换挡**触发的，不是出错才打 —— 实测一轮 12 分钟就写了 234 行、
-        // 占整份日志 36% 的篇幅（658 行里 234 行），日常游玩会持续膨胀日志目录。
-        // 验证目的已经达成，留着只有成本没有收益。
-        //
-        // 以后要重新排查漏帧，取消下面整段注释即可（`_lastLoggedGear` 字段也一并保留着）。
-        //if (gear != _lastLoggedGear)
-        //{
-        //    if (gear == 11 || _lastLoggedGear == 11)
-        //    {
-        //        Diagnostics.Write(
-        //            $"[换挡中] {_lastLoggedGear} -> {gear} 转速={packet.CurrentEngineRpm:F0} 峰值={_gearPeakRpm:F0}");
-        //    }
-        //
-        //    _lastLoggedGear = gear;
-        //}
     }
 
     /// <summary>
@@ -658,8 +656,9 @@ public sealed class ShiftPointLearner
             _profiles.Clear();
             _activeKey = string.Empty;
             _cutWindow.Clear();
-            Save();
+            RequestSaveLocked();
         }
+        Flush();
     }
 
     /// <summary>没有学习器实例时（GPU 覆盖层启动失败）直接清磁盘，避免提示与实际不符。</summary>
@@ -670,9 +669,9 @@ public sealed class ShiftPointLearner
         {
             Directory.CreateDirectory(storageDirectory);
             Dictionary<string, ShiftPointProfile> empty = new(StringComparer.Ordinal);
-            File.WriteAllText(path, JsonSerializer.Serialize(empty, SerializerOptions));
+            AtomicFileWriter.WriteAllText(path, JsonSerializer.Serialize(empty, SerializerOptions));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Diagnostics.Write("换挡学习数据清空失败: " + ex.Message);
         }
@@ -756,14 +755,19 @@ public sealed class ShiftPointLearner
         {
             // ⚠️ 传进来的必须是**稳定化后**的量程（调用方已传 `StableMaxRpm`），
             // 不能是当帧 `packet.EngineMaxRpm` —— 过渡帧的偏小值会被永久写进档案。
-            profile = new ShiftPointProfile { EngineMaxRpm = engineMaxRpm };
+            profile = new ShiftPointProfile();
             _profiles[key] = profile;
         }
 
         return profile;
     }
 
-    private void ObserveCut(in ForzaDataPacket packet, long tickMs, ShiftPointProfile profile)
+    private void ObserveCut(
+        in ForzaDataPacket packet,
+        long tickMs,
+        ShiftPointProfile profile,
+        ref string[] pendingLogs,
+        ref int logCount)
     {
         bool wot = packet.ThrottleNormalized >= WotThreshold && packet.BrakeNormalized <= 0.05;
         double maxRpm = StableMaxRpm(packet);
@@ -949,7 +953,7 @@ public sealed class ShiftPointLearner
                 profile.CutCandidate = null;
                 profile.CutDeviationCount = 0;
                 _cutWindow.Clear();
-                Diagnostics.Write($"确认断油点: {confirmed:F0} RPM");
+                pendingLogs[logCount++] = $"确认断油点: {confirmed:F0} RPM";
             }
             else
             {
@@ -971,7 +975,7 @@ public sealed class ShiftPointLearner
                 profile.CutCandidate = null;
                 profile.CutDeviationCount = 0;
                 _cutWindow.Clear();
-                Diagnostics.Write($"断油点重新学习: {cut:F0} RPM");
+                pendingLogs[logCount++] = $"断油点重新学习: {cut:F0} RPM";
             }
 
             return;
@@ -988,10 +992,14 @@ public sealed class ShiftPointLearner
         int take = Math.Min(RecentCutSampleCount, profile.CutValues.Count);
         profile.CutRpm = Median(profile.CutValues.GetRange(profile.CutValues.Count - take, take));
         _cutWindow.Clear();
-        Diagnostics.Write($"学习断油点: {cut:F0} RPM（近 {take} 样本中位 {profile.CutRpm:F0}，累计 {profile.CutValues.Count}）");
+        pendingLogs[logCount++] = $"学习断油点: {cut:F0} RPM（近 {take} 样本中位 {profile.CutRpm:F0}，累计 {profile.CutValues.Count}）";
     }
 
-    private void ObserveUpshift(in ForzaDataPacket packet, ShiftPointProfile profile)
+    private void ObserveUpshift(
+        in ForzaDataPacket packet,
+        ShiftPointProfile profile,
+        ref string[] pendingLogs,
+        ref int logCount)
     {
         int gear = packet.GearNumber;
 
@@ -1018,8 +1026,8 @@ public sealed class ShiftPointLearner
             && sampledRpm > 0;
         if (!cleanSample)
         {
-            Diagnostics.Write(
-                $"[换挡学习] 跳过 {_lastGear}->{gear}: 油门={_lastThrottle:F2} 转向={_lastSteer:F2} 滑移={_lastSlip:F2} 峰值={_gearPeakRpm:F0} 转速={_lastRpm:F0}");
+            pendingLogs[logCount++] =
+                $"[换挡学习] 跳过 {_lastGear}->{gear}: 油门={_lastThrottle:F2} 转向={_lastSteer:F2} 滑移={_lastSlip:F2} 峰值={_gearPeakRpm:F0} 转速={_lastRpm:F0}";
             return;
         }
 
@@ -1034,8 +1042,8 @@ public sealed class ShiftPointLearner
             }
         }
 
-        Diagnostics.Write(
-            $"[换挡学习] 记录 {_lastGear}->{gear}: 峰值={sampledRpm:F0} 帧值={_lastRpm:F0} 转向={_lastSteer:F2} 转向峰={peakSteer:F2} 油门={_lastThrottle:F2} 滑移={_lastSlip:F2}");
+        pendingLogs[logCount++] =
+            $"[换挡学习] 记录 {_lastGear}->{gear}: 峰值={sampledRpm:F0} 帧值={_lastRpm:F0} 转向={_lastSteer:F2} 转向峰={peakSteer:F2} 油门={_lastThrottle:F2} 滑移={_lastSlip:F2}";
         AddShiftSample(profile, _lastGear, sampledRpm);
     }
 
@@ -1173,44 +1181,256 @@ public sealed class ShiftPointLearner
                 return;
             }
 
-            Dictionary<string, ShiftPointProfile>? data =
-                JsonSerializer.Deserialize<Dictionary<string, ShiftPointProfile>>(File.ReadAllText(_storagePath), SerializerOptions);
-            if (data is null)
+            LoadFile(_storagePath);
+            Diagnostics.Write($"换挡学习数据已加载: {_profiles.Count} 辆车");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            Diagnostics.Write("换挡学习数据加载失败，将尝试备份恢复: " + ex.Message);
+            string? corruptPath = AtomicFileWriter.BackupCorruptFile(_storagePath);
+            if (corruptPath is not null)
+            {
+                Diagnostics.Write("损坏的学习数据已备份: " + corruptPath);
+            }
+
+            string backupPath = _storagePath + ".bak";
+            if (!File.Exists(backupPath))
             {
                 return;
             }
 
-            foreach (KeyValuePair<string, ShiftPointProfile> pair in data)
+            try
             {
-                // 旧版本曾把「换挡中」的 11 也记进最高档，存量数据要顺手清掉，
-                // 否则老车永远停在 11，换挡提示的判断永远走不到正常分支。
-                if (pair.Value.MaxGearSeen is < 1 or > 10)
-                {
-                    pair.Value.MaxGearSeen = 0;
-                }
-
-                _profiles[pair.Key] = pair.Value;
+                _profiles.Clear();
+                LoadFile(backupPath);
+                Diagnostics.Write($"换挡学习数据已从备份恢复: {_profiles.Count} 辆车");
             }
-
-            Diagnostics.Write($"换挡学习数据已加载: {_profiles.Count} 辆车");
-        }
-        catch (Exception ex)
-        {
-            Diagnostics.Write("换挡学习数据加载失败: " + ex.Message);
+            catch (Exception backupException) when (backupException is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                _profiles.Clear();
+                string? corruptBackup = AtomicFileWriter.BackupCorruptFile(backupPath);
+                Diagnostics.Write("学习数据备份也无法读取，回落空档案: " + backupException.Message
+                    + (corruptBackup is null ? string.Empty : "；损坏备份已另存: " + corruptBackup));
+            }
         }
     }
 
-    private void Save()
+    private void LoadFile(string path)
     {
+        Dictionary<string, ShiftPointProfile>? data =
+            JsonSerializer.Deserialize<Dictionary<string, ShiftPointProfile>>(File.ReadAllText(path), SerializerOptions)
+            ?? throw new InvalidDataException("学习数据 JSON 字面量为 null");
+        Dictionary<string, ShiftPointProfile> loaded = new(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, ShiftPointProfile> pair in data)
+        {
+            // 旧版本曾把「换挡中」的 11 也记进最高档，存量数据要顺手清掉，
+            // 否则老车永远停在 11，换挡提示的判断永远走不到正常分支。
+            if (pair.Value.MaxGearSeen is < 1 or > 10)
+            {
+                pair.Value.MaxGearSeen = 0;
+            }
+
+            loaded[pair.Key] = pair.Value;
+        }
+
+        _profiles.Clear();
+        foreach (KeyValuePair<string, ShiftPointProfile> pair in loaded)
+        {
+            _profiles[pair.Key] = pair.Value;
+        }
+    }
+
+    /// <summary>
+    /// 调用方已在状态锁内深复制不可变快照；这里只入队，序列化、写盘都在后台线程完成。
+    /// 只保留最新待保存版本；保存失败时快照不清除，下次定时保存、<see cref="Flush"/> 或退出都会重试。
+    /// </summary>
+    private void QueueBackgroundSave(Dictionary<string, ShiftPointProfile> snapshot)
+    {
+        lock (_saveGate)
+        {
+            _pendingSnapshot = snapshot;
+            if (_saveTask.IsCompleted)
+            {
+                _saveTask = Task.Run(ProcessSaveQueue);
+            }
+        }
+    }
+
+    private void RequestSaveLocked()
+    {
+        QueueBackgroundSave(CloneProfilesLocked());
+    }
+
+    private Dictionary<string, ShiftPointProfile> CloneProfilesLocked()
+    {
+        Dictionary<string, ShiftPointProfile> snapshot = new(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, ShiftPointProfile> pair in _profiles)
+        {
+            ShiftPointProfile source = pair.Value;
+            snapshot[pair.Key] = new ShiftPointProfile
+            {
+                CutRpm = source.CutRpm,
+                CutValues = [.. source.CutValues],
+                CutCandidate = source.CutCandidate,
+                CutDeviationCount = source.CutDeviationCount,
+                MaxWotRpm = source.MaxWotRpm,
+                MaxGearSeen = source.MaxGearSeen,
+                ShiftDeviationCount = source.ShiftDeviationCount,
+                Shifts = source.Shifts.Select(sample => new GearShiftSample
+                {
+                    Gear = sample.Gear,
+                    Rpm = sample.Rpm,
+                }).ToList(),
+            };
+        }
+
+        return snapshot;
+    }
+
+    private void ProcessSaveQueue()
+    {
+        // 单飞保存期间只保留最新快照；失败快照必须留到下一次成功，不能丢。
+        while (true)
+        {
+            Dictionary<string, ShiftPointProfile>? snapshot;
+            lock (_saveGate)
+            {
+                if (_pendingSnapshot is not null)
+                {
+                    snapshot = _pendingSnapshot;
+                    _pendingSnapshot = null;
+                }
+                else
+                {
+                    snapshot = _failedSnapshot;
+                }
+
+                if (snapshot is null)
+                {
+                    return;
+                }
+            }
+
+            string json;
+            try
+            {
+                // 快照已与状态树脱离；全量 JSON 序列化也只在这个后台工作线程上执行。
+                json = JsonSerializer.Serialize(snapshot, SerializerOptions);
+                AtomicFileWriter.WriteAllText(_storagePath, json);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                // 失败版本单独保留：即使后续又有更新快照，也不会因互相覆盖而丢失。
+                Diagnostics.Write("换挡学习数据保存失败（将重试）: " + ex.Message);
+                bool giveUp;
+                lock (_saveGate)
+                {
+                    _failedSnapshot = snapshot;
+
+                    // 退出路径**绝不允许**无界重试：磁盘只读/被占用时写盘必然一直失败，
+                    // 而 Dispose 会同步等这个 Task，紧了循环就把退出挂死。
+                    // 交给 Flush 拿一个明确的「未保存」，由调用方记日志。
+                    giveUp = _shutdownRequested || _disposed;
+
+                    // 正常期间：没有更新的快照就停下等下一次触发，不再原地空转。
+                    if (!giveUp && _pendingSnapshot is null)
+                    {
+                        return;
+                    }
+                }
+
+                if (giveUp)
+                {
+                    return;
+                }
+
+                // 退避后再试，避免写盘持续失败时把 CPU 吃满。
+                Thread.Sleep(SaveRetryDelayMs);
+                continue;
+            }
+
+            lock (_saveGate)
+            {
+                if (ReferenceEquals(snapshot, _failedSnapshot))
+                {
+                    _failedSnapshot = null;
+                }
+
+                if (_pendingSnapshot is not null)
+                {
+                    continue;
+                }
+
+                // 成功后才允许关闭；等待中的 Flush 返回即代表这份快照已原子落盘。
+                if (!_shutdownRequested)
+                {
+                    return;
+                }
+
+                return;
+            }
+        }
+    }
+
+    /// <summary>等待当前及后续重试保存完成；调用线程不得持有 <see cref="_gate"/>。</summary>
+    public bool Flush()
+    {
+        Task task;
+        lock (_saveGate)
+        {
+            task = _saveTask;
+        }
+
+        // 有上限地等：写盘卡住（网络盘掉线、杀软长时间占用）时不能把调用方一起拖死。
+        // 超时只是「这次没等到」，失败快照仍保留在内存与调用方手里，不影响数据正确性。
+        bool completed;
         try
         {
-            Directory.CreateDirectory(_storageDirectory);
-            Dictionary<string, ShiftPointProfile> data = new(_profiles, StringComparer.Ordinal);
-            File.WriteAllText(_storagePath, JsonSerializer.Serialize(data, SerializerOptions));
+            completed = task.Wait(FlushTimeout);
         }
-        catch (Exception ex)
+        catch (AggregateException)
         {
-            Diagnostics.Write("换挡学习数据保存失败: " + ex.Message);
+            // 后台保存线程以未预期异常结束；Wait 会把它包成 AggregateException，
+            // 这里转成「没成功」而不是把包装异常丢给调用方（调用方的 catch 认原类型）。
+            Diagnostics.Write("换挡学习数据保存线程异常结束，本次视为未落盘。");
+            return false;
         }
+
+        if (!completed)
+        {
+            Diagnostics.Write($"换挡学习数据落盘超过 {FlushTimeout.TotalSeconds:0} 秒未完成，本次不再等待。");
+            return false;
+        }
+
+        lock (_saveGate)
+        {
+            return _pendingSnapshot is null && _failedSnapshot is null;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_saveGate)
+        {
+            if (_disposed || _shutdownRequested)
+            {
+                return;
+            }
+
+            _shutdownRequested = true;
+        }
+
+        bool flushed = Flush();
+        if (!flushed)
+        {
+            Diagnostics.Write("退出时换挡学习数据仍未保存成功；失败快照已保留，下次启动可重试。");
+        }
+
+        lock (_gate)
+        {
+            _disposed = true;
+        }
+
+        GC.SuppressFinalize(this);
     }
 }

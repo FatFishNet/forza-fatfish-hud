@@ -3,11 +3,12 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
     <RootNamespace>ForzaOverlay.App</RootNamespace>
     <AssemblyName>ForzaFatFishHUD</AssemblyName>
     <Product>Forza Fat Fish HUD</Product>
     <AssemblyTitle>Forza Fat Fish HUD</AssemblyTitle>
-    <Version>1.2.4</Version>
+    <Version>1.2.5</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

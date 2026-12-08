@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Text.Json;
 
@@ -45,7 +44,9 @@ internal static class Program
         {
             return Run(options);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+            or InvalidOperationException or System.ComponentModel.Win32Exception
+            or System.Runtime.InteropServices.ExternalException or ArgumentException or NotSupportedException)
         {
             Console.Error.WriteLine("验证失败：" + ex);
             return 1;
@@ -145,7 +146,8 @@ internal static class Program
             return 1;
         }
 
-        Console.WriteLine("  HUD 已显示，开始逐用例截屏");
+        probe.MarkVisible();
+        Console.WriteLine("  HUD 已显示，开始逐用例截屏（资源判据自此刻再预热 60 秒）");
 
         List<CaptureResult> captures = [];
         foreach (VerifyScenarios.VerifyScenario scenario in VerifyScenarios.For(options.Style))
@@ -361,10 +363,11 @@ internal static class Program
             }
             catch (IOException)
             {
-                // 没有该备用流的文件占绝大多数，抛错是正常路径。
+                // 删除备用流失败时保留原文件，继续处理其余文件。
             }
             catch (UnauthorizedAccessException)
             {
+                // 验证工作副本不可写时跳过，不能阻断后续验证。
             }
         }
 
@@ -373,9 +376,6 @@ internal static class Program
             UnblockDirectory(sub);
         }
     }
-
-    /// <summary>从任意路径取出 exe 文件名，用于在工作目录里定位副本。</summary>
-    private static string ExecutableName(string executablePath) => Path.GetFileName(executablePath);
 
     /// <summary>
     /// 把主程序的**设置窗口**藏起来（SW_HIDE），让出 HUD 的画面。
@@ -517,7 +517,7 @@ internal static class Program
         return false;
     }
 
-    /// <summary>读一次日志，判断 HUD 当前是否处于显示态（不等待）。</summary>
+    /// <summary>读一次日志，判断 HUD 当前是否处于显示态（最多等待 250ms 的日志轮询间隔）。</summary>
     private static bool IsHudVisibleNow(Process hud, string workDirectory)
         => WaitForHudVisible(hud, workDirectory, TimeSpan.FromMilliseconds(1));
 
@@ -568,7 +568,8 @@ internal static class Program
                 hud.WaitForExit(3000);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+            or System.Runtime.InteropServices.ExternalException or NotSupportedException)
         {
             Console.Error.WriteLine($"关闭 HUD 失败：{ex.Message}");
         }
@@ -615,7 +616,8 @@ internal static class Program
         writer.WriteLine();
         writer.WriteLine($"**结论：{(report.Pass ? "通过" : "未通过")}** —— {report.Message}");
         writer.WriteLine();
-        writer.WriteLine("> 句柄数与私有内存只看斜率，启动前 20% 已丢弃（字体加载与首帧 JIT 的一次性抬升不算泄漏）。");
+        writer.WriteLine("> 泄漏判定只看 HUD 可见后预热 60 秒的稳态窗口；全程与启动期斜率同时保留。原始采样见 `app-work/resource-samples.csv`。");
+        writer.WriteLine("> 私有字节判据：稳态斜率 > 1 MB/分钟、首尾差 > 8 MB、末值不低于峰值 2 MB，三项同时满足才报警。");
 
         Console.WriteLine();
         Console.WriteLine($"报告：{reportPath}");

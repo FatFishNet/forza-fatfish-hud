@@ -1,4 +1,4 @@
-using System.IO;
+using System.Globalization;
 using System.Text;
 
 namespace ForzaOverlay.Core.Logging;
@@ -23,12 +23,15 @@ public static class Diagnostics
                 Directory.CreateDirectory(LogDirectory);
                 PruneOldFiles();
 
-                _currentFile = Path.Combine(LogDirectory, $"run-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+                _currentFile = Path.Combine(
+                    LogDirectory,
+                    "run-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".log");
                 File.WriteAllText(_currentFile, string.Empty);
                 AppendLine("===== 程序启动 =====");
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
             {
+                // 日志目录不可写时保持启动流程继续；没有可递归写入的日志目标。
             }
         }
     }
@@ -87,7 +90,7 @@ public static class Diagnostics
 
                 return string.Join(Environment.NewLine, lines);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
             {
                 return string.Empty;
             }
@@ -103,10 +106,14 @@ public static class Diagnostics
                 return;
             }
 
-            File.AppendAllText(_currentFile, $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+            File.AppendAllText(
+                _currentFile,
+                DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)
+                    + " " + message + Environment.NewLine);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
+            // 日志是诊断出口，写入失败时不能反过来再把程序拖垮；只容可预期的文件系统边界。
         }
     }
 
@@ -123,8 +130,9 @@ public static class Diagnostics
                     File.Delete(file);
                 }
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
             {
+                // 日志目录不可写时保持启动流程继续；没有可递归写入的日志目标。
             }
         }
     }

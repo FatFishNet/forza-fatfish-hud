@@ -198,15 +198,16 @@ internal sealed class TougeJdmScene : IDisposable
     private readonly IDWriteFontCollection? _fonts;
     private readonly string _family;
 
-    private readonly IDWriteTextFormat? _speedFormat;
-    private readonly IDWriteTextFormat? _kmhFormat;
-    private readonly IDWriteTextFormat? _rpmLabelFormat;
-    private readonly IDWriteTextFormat? _shiftFormat;
-    private readonly IDWriteTextFormat? _tickNumberFormat;
-    private readonly IDWriteTextFormat? _boostValueFormat;
-    private readonly IDWriteTextFormat? _boostTickFormat;
+    private IDWriteTextFormat? _speedFormat;
+    private IDWriteTextFormat? _kmhFormat;
+    private IDWriteTextFormat? _rpmLabelFormat;
+    private IDWriteTextFormat? _shiftFormat;
+    private IDWriteTextFormat? _tickNumberFormat;
+    private IDWriteTextFormat? _boostValueFormat;
+    private IDWriteTextFormat? _boostTickFormat;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearText = new(neutralIsN: true, initialGear: 0);
 
     /// <summary>
     /// 速度数字的**定宽步进**（构造期按 <see cref="_speedFormat"/> 实测一次）。
@@ -227,18 +228,12 @@ internal sealed class TougeJdmScene : IDisposable
     {
         _dwrite = dwrite;
         _fonts = customFonts;
-        _family = FindFamilyName(customFonts) ?? "Rajdhani";
+        _family = HudDraw.ResolveFamilyName(customFonts, HudDraw.NumberFontCandidates) ?? "Rajdhani";
 
-        _speedFormat = CreateFormat(SpeedSize, FontWeight.Bold);
-        _kmhFormat = CreateFormat(KmhSize, FontWeight.Bold);
-        _rpmLabelFormat = CreateFormat(RpmLabelSize, FontWeight.Bold);
-        _shiftFormat = CreateFormat(ShiftLampSize, FontWeight.Bold);
-        _tickNumberFormat = CreateFormat(TickNumberSize, FontWeight.Bold);
-        _boostValueFormat = CreateFormat(BoostValueSize, FontWeight.Bold);
-        _boostTickFormat = CreateFormat(BoostTickSize, FontWeight.Bold);
+        EnsureTextFormats();
 
         // 定宽步进：**每个字号各量各的**，不能混用（速度 45px vs 增压 15.4px）。
-        _speedStep = MeasureWidestDigit(dwrite, _speedFormat);
+        _speedStep = HudDraw.MeasureWidestDigit(dwrite, _speedFormat, SpeedSize);
         _boostCells = HudDraw.BuildSignedCells(dwrite, _boostValueFormat, HudDraw.BoostDecimals, BoostValueSize);
         _gearGlyphScale = GearGlyphH / SegUnitHeight;
     }
@@ -247,26 +242,6 @@ internal sealed class TougeJdmScene : IDisposable
     private const float BoostValueSize = 15.4f;
     private const float BoostTickSize = 11.5f;
 
-    /// <summary>原型字族筛选：优先 Rajdhani（设计稿主字族），退到系统无衬线。</summary>
-    private static string? FindFamilyName(IDWriteFontCollection? collection)
-    {
-        if (collection is null)
-        {
-            return null;
-        }
-
-        string[] candidates = ["Rajdhani", "Rajdhani SemiBold", "Rajdhani Bold", "Orbitron"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
     internal void Draw(
         ID2D1RenderTarget target,
         HudModuleLayout layout,
@@ -274,21 +249,28 @@ internal sealed class TougeJdmScene : IDisposable
         bool hasPacket,
         ShiftPointLearner learner,
         float maxRpm,
+        bool hasBoost,
         bool useLearnedRedline,
         int viewportX,
         int viewportY,
         int viewportWidth,
         int viewportHeight)
     {
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.35f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRatio = ResolveRedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = spanRpm > 1f
+            ? HudDraw.RedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline)
+            : 0.75f;
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
-        float boostValue = hasPacket ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
+        // 判为无增压车（自吸）时增压恒为 0.00 —— 游戏对自吸车填的是垃圾值
+        // （实测 −1.01 bar ≈ −14.65 psi，比绝对真空还深，物理上不成立）。
+        float boostValue = hasPacket && hasBoost ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
 
         Matrix3x2 caller = target.Transform;
         target.Transform = Matrix3x2.CreateScale(scale) * Matrix3x2.CreateTranslation(left, top);
@@ -305,47 +287,6 @@ internal sealed class TougeJdmScene : IDisposable
         DrawBoostGauge(target, boostValue);
 
         target.Transform = caller;
-    }
-
-    /// <summary>
-    /// 转速量程：按千转向上取整（7500→8 千转），夹在 4~16。
-    /// 与 ES / 极简弧环 / 漂移锁链 / 咬地鲨 / Rally King 各自维护一份 ——
-    /// 单表按整数千转标数字，零头量程没法标刻度。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    /// <summary>
-    /// 红区起点比例（占表盘量程 <paramref name="spanRpm"/>，可直接当弧比例用）。
-    /// <para>
-    /// learner 返回的是「占 maxRpm」的比例，必须乘 maxRpm 换成真实转速、再除以量程。
-    /// 两个分母不同（9500 转车的 spanRpm 是 10000），直接拿返回值当比例会把红区抬高约 4.3pp。
-    /// 照抄 <see cref="AltezzaScene"/> 的写法，不要自己再推一遍。
-    /// </para>
-    /// <para>
-    /// 原型把红区写死成 <c>8500/9000</c>、SHIFT 灯写死 <c>rpm &gt; 8200</c> 两套值，
-    /// 2026-12-02 用户拍板「统一成项目惯例」：两处共用这一个比例，量程自适应。
-    /// </para>
-    /// </summary>
-    private static float ResolveRedlineRatio(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
-        {
-            return 0.75f;
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm) / spanRpm;
     }
 
     /// <summary>
@@ -380,16 +321,16 @@ internal sealed class TougeJdmScene : IDisposable
     /// </summary>
     private void DrawRedArc(ID2D1RenderTarget target, float redlineRatio)
     {
-        float from = Deg(StartAngleDeg) + (Deg(SweepDeg) * Math.Clamp(redlineRatio, 0f, 1f));
-        float to = Deg(StartAngleDeg) + Deg(SweepDeg);
+        float from = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * Math.Clamp(redlineRatio, 0f, 1f));
+        float to = HudDraw.Radians(StartAngleDeg) + HudDraw.Radians(SweepDeg);
         if (to - from < 0.001f)
         {
             return;
         }
 
         // 辉光：同一段弧用加宽 + 低透明度的两圈垫底（原型 shadowBlur 8 的近似）。
-        DrawArcFrom(target, Cx, Cy, RedArcR, from, to, WithAlpha(RedRed, 0.16f), RedArcWidth + 7f);
-        DrawArcFrom(target, Cx, Cy, RedArcR, from, to, WithAlpha(RedRed, 0.28f), RedArcWidth + 3f);
+        DrawArcFrom(target, Cx, Cy, RedArcR, from, to, HudDraw.WithAlpha(RedRed, 0.16f), RedArcWidth + 7f);
+        DrawArcFrom(target, Cx, Cy, RedArcR, from, to, HudDraw.WithAlpha(RedRed, 0.28f), RedArcWidth + 3f);
         DrawArcFrom(target, Cx, Cy, RedArcR, from, to, RedRed, RedArcWidth);
     }
 
@@ -413,7 +354,7 @@ internal sealed class TougeJdmScene : IDisposable
         for (int i = 0; i <= steps; i++)
         {
             float fraction = (float)i / steps;
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * fraction);
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * fraction);
             bool isMajor = i % TickMajorEvery == 0;
             float len = isMajor ? TickLenMajor : TickLenMinor;
 
@@ -445,7 +386,7 @@ internal sealed class TougeJdmScene : IDisposable
         for (int i = 0; i <= top; i++)
         {
             float fraction = (float)i / top;
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * fraction);
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * fraction);
             Vector2 pos = PointOn(NumberR, angle);
 
             Color4 color = fraction >= redlineRatio ? TickRed : TickNumber;
@@ -475,7 +416,7 @@ internal sealed class TougeJdmScene : IDisposable
                     new System.Drawing.RectangleF(x - 3f, y - 3f, ShiftLampW + 6f, ShiftLampH + 6f),
                     ShiftLampRadius + 2f,
                     ShiftLampRadius + 2f),
-                GetBrush(target, WithAlpha(AmberGlow, 0.30f)));
+                GetBrush(target, HudDraw.WithAlpha(AmberGlow, 0.30f)));
         }
 
         target.FillRoundedRectangle(
@@ -501,11 +442,11 @@ internal sealed class TougeJdmScene : IDisposable
     /// <summary>转速指针：长 <c>R-32</c>、尾 22、粗 4，颜色 <c>#ff2f45</c>。</summary>
     private void DrawNeedle(ID2D1RenderTarget target, float rpmRatio)
     {
-        float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * Math.Clamp(rpmRatio, 0f, 1f));
+        float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * Math.Clamp(rpmRatio, 0f, 1f));
 
         // 原型 shadowBlur 10：垫两圈低透明度粗线伪造辉光。
-        DrawNeedleLine(target, angle, DialR - 32f, 22f, 9f, WithAlpha(RedRed, 0.18f));
-        DrawNeedleLine(target, angle, DialR - 32f, 22f, 6f, WithAlpha(RedRed, 0.30f));
+        DrawNeedleLine(target, angle, DialR - 32f, 22f, 9f, HudDraw.WithAlpha(RedRed, 0.18f));
+        DrawNeedleLine(target, angle, DialR - 32f, 22f, 6f, HudDraw.WithAlpha(RedRed, 0.30f));
         DrawNeedleLine(target, angle, DialR - 32f, 22f, 4f, RedRed);
 
         target.FillEllipse(
@@ -547,21 +488,10 @@ internal sealed class TougeJdmScene : IDisposable
             return;
         }
 
-        float totalWidth = text.Length * _speedStep;
-        float startX = center.X - (totalWidth / 2f);
-
-        for (int i = 0; i < text.Length; i++)
-        {
-            HudDraw.CenteredText(
-                target,
-                text[i].ToString(),
-                _speedFormat,
-                GetBrush(target, SpeedWhite),
-                startX + (i * _speedStep) + (_speedStep / 2f),
-                center.Y,
-                _speedStep * 2f,
-                66f);
-        }
+        // 保持原有 2 倍槽宽文字框与 66px 高度，避免比例数字被裁。
+        HudDraw.FixedDigits(
+            target, text, _speedFormat, GetBrush(target, SpeedWhite),
+            center.X, center.Y, _speedStep, 66f, 2f);
     }
 
     /// <summary>
@@ -579,7 +509,7 @@ internal sealed class TougeJdmScene : IDisposable
     /// </summary>
     private void DrawGearWindow(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
     {
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearText.Format(packet.GearNumber) : "N";
 
         float centerY = Cy + GearCenterOffsetY;
         float lx = Cx - (GearBoxW / 2f);
@@ -660,7 +590,7 @@ internal sealed class TougeJdmScene : IDisposable
     /// </summary>
     private void DrawBoostGauge(ID2D1RenderTarget target, float boost)
     {
-        float bx = Cx + (MathF.Cos(Deg(StartAngleDeg)) * BoostDistance) - BoostShiftX;
+        float bx = Cx + (MathF.Cos(HudDraw.Radians(StartAngleDeg)) * BoostDistance) - BoostShiftX;
         float by = Cy + DialR - BoostR - BoostShiftY;
 
         target.FillEllipse(
@@ -676,7 +606,7 @@ internal sealed class TougeJdmScene : IDisposable
         // 5 格 = 4 等分 → -1 / 0 / 1 / 2 / 3 bar，每格 1.0 bar。
         for (int i = 0; i <= 4; i++)
         {
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * (i / 4f));
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * (i / 4f));
             Vector2 outer = PointOnFrom(bx, by, BoostR - 6.6f, angle);
             Vector2 inner = PointOnFrom(bx, by, BoostR - 13.2f, angle);
             target.DrawLine(outer, inner, GetBrush(target, BoostTickColor), 2.3f);
@@ -684,7 +614,7 @@ internal sealed class TougeJdmScene : IDisposable
 
         // 0 bar 分界线：真空段与正压段交界，更长更亮。
         {
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * BoostZeroFraction);
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * BoostZeroFraction);
             Vector2 outer = PointOnFrom(bx, by, BoostR - 4.4f, angle);
             Vector2 inner = PointOnFrom(bx, by, BoostR - 15.4f, angle);
             target.DrawLine(outer, inner, GetBrush(target, BoostZeroColor), 2.8f);
@@ -694,7 +624,7 @@ internal sealed class TougeJdmScene : IDisposable
         // 指针压在数字上方。原型注释对此的解释：「小表本来就该这样，真车增压表的数字就在指针底下」。
         for (int i = 0; i <= 4; i++)
         {
-            float angle = Deg(StartAngleDeg) + (Deg(SweepDeg) * (i / 4f));
+            float angle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * (i / 4f));
             Vector2 pos = PointOnFrom(bx, by, BoostNumberR, angle);
             Color4 color = i == 1 ? BoostZeroColor : BoostTickNumber;
             DrawCenteredText(target, _boostTickFormat, (i - 1).ToString(CultureInfo.InvariantCulture), pos, color, 24f, 20f);
@@ -706,14 +636,14 @@ internal sealed class TougeJdmScene : IDisposable
         // 画在数字之后、指针之前：盖住数字的同时不挡指针。
         if (boost > 0f)
         {
-            Vector2 dotPos = PointOnFrom(bx, by, BoostNumberR, Deg(StartAngleDeg) + (Deg(SweepDeg) * 0.5f));
+            Vector2 dotPos = PointOnFrom(bx, by, BoostNumberR, HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * 0.5f));
             target.FillEllipse(
                 new Ellipse(dotPos, BoostDotR * 1.36f, BoostDotR * 1.36f),
-                GetBrush(target, WithAlpha(AmberGlow, 0.30f)));
+                GetBrush(target, HudDraw.WithAlpha(AmberGlow, 0.30f)));
             target.FillEllipse(new Ellipse(dotPos, BoostDotR, BoostDotR), GetBrush(target, AmberGlow));
         }
 
-        float valueAngle = Deg(StartAngleDeg) + (Deg(SweepDeg) * Math.Clamp((boost - BoostMin) / (BoostMax - BoostMin), 0f, 1f));
+        float valueAngle = HudDraw.Radians(StartAngleDeg) + (HudDraw.Radians(SweepDeg) * Math.Clamp((boost - BoostMin) / (BoostMax - BoostMin), 0f, 1f));
         DrawNeedleLine(target, bx, by, valueAngle, BoostR - 19.8f, 4.4f, 3.3f, RedRed);
 
         target.FillEllipse(
@@ -785,37 +715,13 @@ internal sealed class TougeJdmScene : IDisposable
             24f);
     }
 
-    /// <summary>档位文本：0 → N、-1 → R、1..10 原样、11 → 沿用上一档（换挡中）。</summary>
-    private string _stableGearText = "N";
-
-    private string FormatGear(int gearNumber)
-    {
-        // 档位 11 表示「换挡中」，绘制侧一律沿用上一档；单帧发 11 只会读到初值。
-        if (gearNumber is >= 1 and <= 10)
-        {
-            _stableGearText = gearNumber.ToString(CultureInfo.InvariantCulture);
-        }
-        else if (gearNumber == 0)
-        {
-            _stableGearText = "N";
-        }
-        else if (gearNumber < 0)
-        {
-            _stableGearText = "R";
-        }
-
-        return _stableGearText;
-    }
-
     // ── 绘制原语 ──────────────────────────────────────────────────────────
 
-    private static float Deg(float degrees) => degrees * MathF.PI / 180f;
-
     private static Vector2 PointOn(float radius, float angleRad)
-        => new(Cx + (MathF.Cos(angleRad) * radius), Cy + (MathF.Sin(angleRad) * radius));
+        => HudDraw.PointOnRadians(Cx, Cy, radius, angleRad);
 
     private static Vector2 PointOnFrom(float cx, float cy, float radius, float angleRad)
-        => new(cx + (MathF.Cos(angleRad) * radius), cy + (MathF.Sin(angleRad) * radius));
+        => HudDraw.PointOnRadians(cx, cy, radius, angleRad);
 
     private void DrawArcFrom(
         ID2D1RenderTarget target,
@@ -834,41 +740,8 @@ internal sealed class TougeJdmScene : IDisposable
 
         // 弧几何每帧现建-销。**不做缓存是刻意的**：实测东京霓虹加角度量化几何缓存后
         // draw 中位数一点没降，而量化会引入转速死区（0.5° ≈ 14.8rpm）。本仪表同理不值得缓存。
-        using ID2D1PathGeometry geometry = BuildArcGeometry(target.Factory, cx, cy, radius, fromRad, toRad);
+        using ID2D1PathGeometry geometry = HudDraw.BuildArcGeometry(target.Factory, cx, cy, radius, fromRad, toRad);
         target.DrawGeometry(geometry, GetBrush(target, color), width, FlatStroke(target));
-    }
-
-    private static ID2D1PathGeometry BuildArcGeometry(
-        ID2D1Factory factory,
-        float cx,
-        float cy,
-        float radius,
-        float fromRad,
-        float toRad)
-    {
-        bool clockwise = toRad >= fromRad;
-        float span = Math.Abs(toRad - fromRad);
-
-        Vector2 start = new(cx + (MathF.Cos(fromRad) * radius), cy + (MathF.Sin(fromRad) * radius));
-        Vector2 end = new(cx + (MathF.Cos(toRad) * radius), cy + (MathF.Sin(toRad) * radius));
-
-        ID2D1PathGeometry geometry = factory.CreatePathGeometry();
-        using (ID2D1GeometrySink sink = geometry.Open())
-        {
-            sink.BeginFigure(start, FigureBegin.Hollow);
-            sink.AddArc(new ArcSegment
-            {
-                Point = end,
-                Size = new Vortice.Mathematics.Size(radius, radius),
-                RotationAngle = 0f,
-                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
-                ArcSize = span > MathF.PI ? ArcSize.Large : ArcSize.Small,
-            });
-            sink.EndFigure(FigureEnd.Open);
-            sink.Close();
-        }
-
-        return geometry;
     }
 
     private void DrawNeedleLine(
@@ -922,21 +795,7 @@ internal sealed class TougeJdmScene : IDisposable
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (_brushes.TryGetValue(key, out ID2D1SolidColorBrush? cached))
-        {
-            return cached;
-        }
-
-        ID2D1SolidColorBrush brush = target.CreateSolidColorBrush(color);
-        _brushes[key] = brush;
-        return brush;
-    }
+        => _brushes.Get(target, color);
 
     private ID2D1StrokeStyle? _roundStroke;
     private ID2D1StrokeStyle? _flatStroke;
@@ -953,27 +812,6 @@ internal sealed class TougeJdmScene : IDisposable
         _flatStroke ??= target.Factory.CreateStrokeStyle(
             new StrokeStyleProperties { StartCap = CapStyle.Flat, EndCap = CapStyle.Flat });
         return _flatStroke;
-    }
-
-    private static Color4 WithAlpha(Color4 color, float alpha)
-        => new(color.R, color.G, color.B, Math.Clamp(alpha, 0f, 1f));
-
-    /// <summary>
-    /// 量 0~9 里最宽的字符宽度。
-    /// <para>
-    /// ⚠️ **必须把 <paramref name="dwrite"/> 传进去** —— <see cref="HudDraw.MeasureAdvance"/>
-    /// 在 dwrite 为 null 时直接返回 0，步进会全变 0、文字挤成一坨或不显示。
-    /// </para>
-    /// </summary>
-    private static float MeasureWidestDigit(IDWriteFactory? dwrite, IDWriteTextFormat? format)
-    {
-        float widest = 0f;
-        for (char c = '0'; c <= '9'; c++)
-        {
-            widest = Math.Max(widest, HudDraw.MeasureAdvance(dwrite, format, c.ToString()));
-        }
-
-        return widest;
     }
 
     private IDWriteTextFormat? CreateFormat(float size, FontWeight weight)
@@ -993,6 +831,42 @@ internal sealed class TougeJdmScene : IDisposable
         format.ParagraphAlignment = ParagraphAlignment.Center;
         format.WordWrapping = WordWrapping.NoWrap;
         return format;
+    }
+
+    private void EnsureTextFormats()
+    {
+        _speedFormat ??= CreateFormat(SpeedSize, FontWeight.Bold);
+        _kmhFormat ??= CreateFormat(KmhSize, FontWeight.Bold);
+        _rpmLabelFormat ??= CreateFormat(RpmLabelSize, FontWeight.Bold);
+        _shiftFormat ??= CreateFormat(ShiftLampSize, FontWeight.Bold);
+        _tickNumberFormat ??= CreateFormat(TickNumberSize, FontWeight.Bold);
+        _boostValueFormat ??= CreateFormat(BoostValueSize, FontWeight.Bold);
+        _boostTickFormat ??= CreateFormat(BoostTickSize, FontWeight.Bold);
+    }
+
+    /// <summary>设备资源失效时释放并置空所有与渲染目标绑定的资源；稳定档位与字体集合保留。</summary>
+    internal void InvalidateDeviceResources()
+    {
+        _brushes.Dispose();
+        _glyphs.InvalidateDeviceResources();
+        _roundStroke?.Dispose();
+        _roundStroke = null;
+        _flatStroke?.Dispose();
+        _flatStroke = null;
+        _speedFormat?.Dispose();
+        _speedFormat = null;
+        _kmhFormat?.Dispose();
+        _kmhFormat = null;
+        _rpmLabelFormat?.Dispose();
+        _rpmLabelFormat = null;
+        _shiftFormat?.Dispose();
+        _shiftFormat = null;
+        _tickNumberFormat?.Dispose();
+        _tickNumberFormat = null;
+        _boostValueFormat?.Dispose();
+        _boostValueFormat = null;
+        _boostTickFormat?.Dispose();
+        _boostTickFormat = null;
     }
 
     // ── 配色（原型值）──────────────────────────────────────────────
@@ -1081,22 +955,7 @@ internal sealed class TougeJdmScene : IDisposable
 
     public void Dispose()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
-        {
-            brush.Dispose();
-        }
-
-        _brushes.Clear();
-
-        _roundStroke?.Dispose();
-        _flatStroke?.Dispose();
-
-        _speedFormat?.Dispose();
-        _kmhFormat?.Dispose();
-        _rpmLabelFormat?.Dispose();
-        _shiftFormat?.Dispose();
-        _tickNumberFormat?.Dispose();
-        _boostValueFormat?.Dispose();
-        _boostTickFormat?.Dispose();
+        InvalidateDeviceResources();
+        _glyphs.Dispose();
     }
 }

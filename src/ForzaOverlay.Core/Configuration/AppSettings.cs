@@ -1,12 +1,13 @@
 namespace ForzaOverlay.Core.Configuration;
 
 using System.Text.Json.Serialization;
+using ForzaOverlay.Core.Networking;
 
 public sealed class AppSettings
 {
     public string TelemetryIp { get; set; } = "127.0.0.1";
 
-    public int TelemetryPort { get; set; } = 23333;
+    public int TelemetryPort { get; set; } = UdpTelemetryListener.DefaultPort;
 
     public string HotkeyText { get; set; } = "F3";
 
@@ -17,7 +18,7 @@ public sealed class AppSettings
     /// <summary>红区校正：按学习到的断油转速自动校正仪表红区。</summary>
     public bool EnableRedlineCalibration { get; set; } = true;
 
-    /// <summary>换挡提示样式：关闭 / VTEC 模拟灯 / 3 色圆灯；需先开启红区校正。</summary>
+    /// <summary>换挡提示样式：关闭 / 3 色圆灯；需先开启红区校正。</summary>
     public HudShiftHintStyle ShiftHintStyle { get; set; }
 
     public bool ShowTirePanel { get; set; } = true;

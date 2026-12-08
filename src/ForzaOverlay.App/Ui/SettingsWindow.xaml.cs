@@ -21,7 +21,6 @@ public partial class SettingsWindow : Window
 {
     private const double FixedWidthPixels = 1160;
     private const double FixedHeightPixels = 900;
-    private const string DefaultIp = "127.0.0.1";
     private const int DefaultPort = 23333;
     private const double PerfSettingsBarWidth = 284;
 
@@ -31,11 +30,19 @@ public partial class SettingsWindow : Window
     /// <summary>清档结果停留更久：用户要看清它真的清掉了。</summary>
     private const double ClearLearningHintSeconds = 5;
 
-    private static readonly Brush SelectedNavBackground = new SolidColorBrush(Color.FromRgb(0xEB, 0xEE, 0xF2));
-    private static readonly Brush SelectedNavForeground = new SolidColorBrush(Color.FromRgb(0x14, 0x15, 0x18));
-    private static readonly Brush NormalNavForeground = new SolidColorBrush(Color.FromRgb(0x5A, 0x5F, 0x68));
-    private static readonly Brush OkHintBrush = new SolidColorBrush(Color.FromRgb(0x3E, 0x9E, 0x5B));
-    private static readonly Brush ErrorHintBrush = new SolidColorBrush(Color.FromRgb(0xF9, 0xAB, 0x00));
+    private static readonly Brush SelectedNavBackground = CreateFrozenBrush(0xEB, 0xEE, 0xF2);
+    private static readonly Brush SelectedNavForeground = CreateFrozenBrush(0x14, 0x15, 0x18);
+    private static readonly Brush NormalNavForeground = CreateFrozenBrush(0x5A, 0x5F, 0x68);
+    private static readonly Brush OkHintBrush = CreateFrozenBrush(0x3E, 0x9E, 0x5B);
+    private static readonly Brush ErrorHintBrush = CreateFrozenBrush(0xF9, 0xAB, 0x00);
+    private static readonly Brush HotkeyErrorBrush = CreateFrozenBrush(0xC4, 0x36, 0x2B);
+
+    private static SolidColorBrush CreateFrozenBrush(byte red, byte green, byte blue)
+    {
+        SolidColorBrush brush = new(Color.FromRgb(red, green, blue));
+        brush.Freeze();
+        return brush;
+    }
 
     private bool _ipHintIsError;
     private bool _portHintIsError;
@@ -69,24 +76,10 @@ public partial class SettingsWindow : Window
         HotkeyCombo.ItemsSource = hotkeyOptions;
         HotkeyCombo.SelectedIndex = Array.IndexOf(hotkeyOptions, _settings.HotkeyText);
 
-        string[] styleOptions = ["经典", "GHOST LADDER", "SHIFT TREE", "仿NFS19", "咬地鲨", "ES", "极简弧环", "漂移锁链", "东京霓虹", "Rally King", "峠道 JDM", "Time Attack", "格阵 GRID-6"];
+        string[] styleOptions = HudModuleCatalog.InstrumentStyles.Select(static style => style.Label).ToArray();
         InstrumentStyleCombo.ItemsSource = styleOptions;
-        InstrumentStyleCombo.SelectedIndex = _settings.InstrumentStyle switch
-        {
-            HudInstrumentStyle.Festival => 1,
-            HudInstrumentStyle.ShiftTree => 2,
-            HudInstrumentStyle.Nfs19 => 3,
-            HudInstrumentStyle.Altezza => 4,
-            HudInstrumentStyle.Es => 5,
-            HudInstrumentStyle.Ring => 6,
-            HudInstrumentStyle.DriftChain => 7,
-            HudInstrumentStyle.TokyoNeon => 8,
-            HudInstrumentStyle.RallyKing => 9,
-            HudInstrumentStyle.TougeJdm => 10,
-            HudInstrumentStyle.TimeAttack => 11,
-            HudInstrumentStyle.GridArray => 12,
-            _ => 0,
-        };
+        int selectedStyleIndex = Array.FindIndex(HudModuleCatalog.InstrumentStyles, style => style.Style == _settings.InstrumentStyle);
+        InstrumentStyleCombo.SelectedIndex = selectedStyleIndex >= 0 ? selectedStyleIndex : 0;
 
         PerformanceSwitch.IsChecked = _settings.ShowPerformancePanel;
         RedlineCalibrationSwitch.IsChecked = _settings.EnableRedlineCalibration;
@@ -259,7 +252,12 @@ public partial class SettingsWindow : Window
         Height = FixedHeightPixels / dpi.DpiScaleY;
 
         // 最小化 / 还原时重新判断要不要刷新 GPU 读数（最小化没人看，可以停掉）。
-        StateChanged += (_, _) => UpdateGpuReadingsGate();
+        StateChanged += OnWindowStateChanged;
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        UpdateGpuReadingsGate();
     }
 
     private const int GwlStyle = -16;
@@ -274,7 +272,25 @@ public partial class SettingsWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        StateChanged -= OnWindowStateChanged;
         AppServices.PrivilegeStateChanged -= OnPrivilegeStateChanged;
+
+        _logTimer.Stop();
+        _perfTimer.Stop();
+        _hotkeyHintTimer.Stop();
+        _endpointHintTimer.Stop();
+        _refreshRateHintTimer.Stop();
+        _aboutCopyHintTimer.Stop();
+        _styleHintTimer.Stop();
+        _aspectHintTimer.Stop();
+
+        foreach (DispatcherTimer timer in _inlineHintTimers.Values)
+        {
+            timer.Stop();
+        }
+
+        _inlineHintTimers.Clear();
+
         base.OnClosed(e);
         Application.Current.Shutdown();
     }
@@ -304,17 +320,16 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        string tag = button.Tag as string ?? string.Empty;
-
-        PagePort.Visibility = tag == "port" ? Visibility.Visible : Visibility.Collapsed;
-        PageTelemetry.Visibility = tag == "telemetry" ? Visibility.Visible : Visibility.Collapsed;
-        PageHud.Visibility = tag == "hud" ? Visibility.Visible : Visibility.Collapsed;
-        PageLog.Visibility = tag == "log" ? Visibility.Visible : Visibility.Collapsed;
-        PageAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
+        foreach ((Button navButton, UIElement page) in GetNavPages())
+        {
+            bool isSelected = ReferenceEquals(button, navButton);
+            page.Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed;
+            ApplyNavState(navButton, isSelected);
+        }
 
         ContentScroll.ScrollToTop();
 
-        if (tag == "log")
+        if (ReferenceEquals(button, NavLogButton))
         {
             UpdateLogView();
         }
@@ -322,18 +337,26 @@ public partial class SettingsWindow : Window
         // 性能读数只在「运行日志」页显示；切走之后 GPU/显存计数器不再需要刷新，
         // 让 PerformanceMonitor 把这段最贵的枚举省掉（约 130 KB/秒）。
         UpdateGpuReadingsGate();
-
-        UpdateNavSelection(button);
     }
 
     private void UpdateNavSelection(Button selected)
     {
-        ApplyNavState(NavPortButton, ReferenceEquals(NavPortButton, selected));
-        ApplyNavState(NavTelemetryButton, ReferenceEquals(NavTelemetryButton, selected));
-        ApplyNavState(NavHudButton, ReferenceEquals(NavHudButton, selected));
-        ApplyNavState(NavLogButton, ReferenceEquals(NavLogButton, selected));
-        ApplyNavState(NavAboutButton, ReferenceEquals(NavAboutButton, selected));
+        foreach ((Button button, UIElement page) in GetNavPages())
+        {
+            bool isSelected = ReferenceEquals(button, selected);
+            page.Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed;
+            ApplyNavState(button, isSelected);
+        }
     }
+
+    private (Button Button, UIElement Page)[] GetNavPages() =>
+    [
+        (NavPortButton, PagePort),
+        (NavTelemetryButton, PageTelemetry),
+        (NavHudButton, PageHud),
+        (NavLogButton, PageLog),
+        (NavAboutButton, PageAbout),
+    ];
 
     private static void ApplyNavState(Button button, bool isSelected)
     {
@@ -475,22 +498,10 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _settings.InstrumentStyle = InstrumentStyleCombo.SelectedIndex switch
-        {
-            1 => HudInstrumentStyle.Festival,
-            2 => HudInstrumentStyle.ShiftTree,
-            3 => HudInstrumentStyle.Nfs19,
-            4 => HudInstrumentStyle.Altezza,
-            5 => HudInstrumentStyle.Es,
-            6 => HudInstrumentStyle.Ring,
-            7 => HudInstrumentStyle.DriftChain,
-            8 => HudInstrumentStyle.TokyoNeon,
-            9 => HudInstrumentStyle.RallyKing,
-            10 => HudInstrumentStyle.TougeJdm,
-            11 => HudInstrumentStyle.TimeAttack,
-            12 => HudInstrumentStyle.GridArray,
-            _ => HudInstrumentStyle.Classic,
-        };
+        _settings.InstrumentStyle = InstrumentStyleCombo.SelectedIndex >= 0
+            && InstrumentStyleCombo.SelectedIndex < HudModuleCatalog.InstrumentStyles.Length
+            ? HudModuleCatalog.InstrumentStyles[InstrumentStyleCombo.SelectedIndex].Style
+            : HudInstrumentStyle.Classic;
 
         Commit();
         ShowStyleHint();
@@ -884,7 +895,7 @@ public partial class SettingsWindow : Window
     private void ShowHotkeyHint()
     {
         HotkeyHint.Text = "✓ 已生效";
-        HotkeyHint.Foreground = new SolidColorBrush(Color.FromRgb(0x3E, 0x9E, 0x5B));
+        HotkeyHint.Foreground = OkHintBrush;
         HotkeyHint.Opacity = 1;
         _hotkeyHintTimer.Stop();
         _hotkeyHintTimer.Start();
@@ -893,7 +904,7 @@ public partial class SettingsWindow : Window
     private void ShowHotkeyFailure()
     {
         HotkeyHint.Text = "✕ 已被占用";
-        HotkeyHint.Foreground = new SolidColorBrush(Color.FromRgb(0xC4, 0x36, 0x2B));
+        HotkeyHint.Foreground = HotkeyErrorBrush;
         HotkeyHint.Opacity = 1;
         _hotkeyHintTimer.Stop();
         _hotkeyHintTimer.Start();
@@ -1050,7 +1061,8 @@ public partial class SettingsWindow : Window
                 UseShellExecute = true,
             });
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException
+            or UnauthorizedAccessException or InvalidOperationException)
         {
         }
     }
@@ -1080,7 +1092,8 @@ public partial class SettingsWindow : Window
                 UseShellExecute = true,
             });
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException
+            or UnauthorizedAccessException or InvalidOperationException)
         {
         }
     }
@@ -1180,7 +1193,8 @@ public partial class SettingsWindow : Window
                 Diagnostics.Write("复制地址校验失败：剪贴板内容不一致");
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException
+            or UnauthorizedAccessException or InvalidOperationException)
         {
             Diagnostics.Write("复制地址失败: " + ex.Message);
         }

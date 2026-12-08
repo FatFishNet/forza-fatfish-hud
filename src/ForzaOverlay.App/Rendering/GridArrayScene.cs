@@ -91,6 +91,15 @@ internal sealed class GridArrayScene : IDisposable
     private static readonly float[] CellX = [482f, 616f];
     private static readonly float[] CellY = [76f, 190f];
 
+    /// <summary>四角 L 标的坐标与方向，全部为原型常量。</summary>
+    private static readonly (float X, float Y, float DX, float DY)[] Corners =
+    [
+        (10f, 10f, 1f, 1f),
+        (CanvasWidth - 10f, 10f, -1f, 1f),
+        (10f, CanvasHeight - 10f, 1f, -1f),
+        (CanvasWidth - 10f, CanvasHeight - 10f, -1f, -1f),
+    ];
+
     /// <summary>胎温 / 悬挂百分比的字号与「单位」偏移，全部照原型。</summary>
     private const float TempSize = 20f;
     private const float TempUnitSize = 14f;
@@ -165,18 +174,18 @@ internal sealed class GridArrayScene : IDisposable
     private readonly IDWriteFontCollection? _fonts;
     private readonly string _family;
 
-    private readonly IDWriteTextFormat? _barNumberFormat;
-    private readonly IDWriteTextFormat? _speedFormat;
-    private readonly IDWriteTextFormat? _kmhFormat;
-    private readonly IDWriteTextFormat? _gearFormat;
-    private readonly IDWriteTextFormat? _valueFormat;
-    private readonly IDWriteTextFormat? _valueUnitFormat;
-    private readonly IDWriteTextFormat? _boostFormat;
-    private readonly IDWriteTextFormat? _boostUnitFormat;
-    private readonly IDWriteTextFormat? _tempFormat;
-    private readonly IDWriteTextFormat? _tempUnitFormat;
-    private readonly IDWriteTextFormat? _pctFormat;
-    private readonly IDWriteTextFormat? _pctUnitFormat;
+    private IDWriteTextFormat? _barNumberFormat;
+    private IDWriteTextFormat? _speedFormat;
+    private IDWriteTextFormat? _kmhFormat;
+    private IDWriteTextFormat? _gearFormat;
+    private IDWriteTextFormat? _valueFormat;
+    private IDWriteTextFormat? _valueUnitFormat;
+    private IDWriteTextFormat? _boostFormat;
+    private IDWriteTextFormat? _boostUnitFormat;
+    private IDWriteTextFormat? _tempFormat;
+    private IDWriteTextFormat? _tempUnitFormat;
+    private IDWriteTextFormat? _pctFormat;
+    private IDWriteTextFormat? _pctUnitFormat;
 
     /// <summary>定槽宽度（构造期实测，热路径不测量）。</summary>
     private readonly float _speedSlot;
@@ -192,7 +201,8 @@ internal sealed class GridArrayScene : IDisposable
     private readonly float _tempUnitWidth;
     private readonly float _pctUnitWidth;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearText = new(neutralIsN: true, initialGear: 0);
 
     /// <summary>换挡闪烁强度（1 → 0），原型 <c>sim.flash</c>。</summary>
     private float _flash;
@@ -208,13 +218,13 @@ internal sealed class GridArrayScene : IDisposable
     private float _flashPhase;
 
     private int _lastGear = int.MinValue;
-    private string _stableGearText = "N";
+    private int? _stableGearValue;
 
     internal GridArrayScene(IDWriteFactory? dwrite, IDWriteFontCollection? customFonts)
     {
         _dwrite = dwrite;
         _fonts = customFonts;
-        _family = ResolveFamilyName(customFonts) ?? "Rajdhani";
+        _family = HudDraw.ResolveFamilyName(customFonts, HudDraw.NumberFontCandidates) ?? "Rajdhani";
 
         _barNumberFormat = CreateFormat(BarNumberSize, FontWeight.SemiBold);
         _speedFormat = CreateFormat(SpeedSize, FontWeight.SemiBold);
@@ -229,10 +239,10 @@ internal sealed class GridArrayScene : IDisposable
         _pctFormat = CreateFormat(PctSize, FontWeight.SemiBold);
         _pctUnitFormat = CreateFormat(PctUnitSize, FontWeight.SemiBold);
 
-        _speedSlot = MeasureWidestDigit(dwrite, _speedFormat, SpeedSize);
-        _valueSlot = MeasureWidestDigit(dwrite, _valueFormat, ValueSize);
-        _tempSlot = MeasureWidestDigit(dwrite, _tempFormat, TempSize);
-        _pctSlot = MeasureWidestDigit(dwrite, _pctFormat, PctSize);
+        _speedSlot = HudDraw.MeasureWidestDigit(dwrite, _speedFormat, SpeedSize);
+        _valueSlot = HudDraw.MeasureWidestDigit(dwrite, _valueFormat, ValueSize);
+        _tempSlot = HudDraw.MeasureWidestDigit(dwrite, _tempFormat, TempSize);
+        _pctSlot = HudDraw.MeasureWidestDigit(dwrite, _pctFormat, PctSize);
         _boostCells = HudDraw.BuildSignedCells(dwrite, _boostFormat, HudDraw.BoostDecimals, BoostSize);
 
         _kmhWidth = HudDraw.MeasureAdvance(dwrite, _kmhFormat, "km/h");
@@ -246,6 +256,41 @@ internal sealed class GridArrayScene : IDisposable
 
     // ── 公共入口 ──
 
+    /// <summary>
+    /// 释放并清空设备相关资源；文字格式在后续绘制时按原参数懒重建。
+    /// 保留字体集合、实测槽宽及稳定档位状态，重复调用安全。
+    /// </summary>
+    internal void InvalidateDeviceResources()
+    {
+        _brushes.Dispose();
+
+        _barNumberFormat?.Dispose();
+        _speedFormat?.Dispose();
+        _kmhFormat?.Dispose();
+        _gearFormat?.Dispose();
+        _valueFormat?.Dispose();
+        _valueUnitFormat?.Dispose();
+        _boostFormat?.Dispose();
+        _boostUnitFormat?.Dispose();
+        _tempFormat?.Dispose();
+        _tempUnitFormat?.Dispose();
+        _pctFormat?.Dispose();
+        _pctUnitFormat?.Dispose();
+
+        _barNumberFormat = null;
+        _speedFormat = null;
+        _kmhFormat = null;
+        _gearFormat = null;
+        _valueFormat = null;
+        _valueUnitFormat = null;
+        _boostFormat = null;
+        _boostUnitFormat = null;
+        _tempFormat = null;
+        _tempUnitFormat = null;
+        _pctFormat = null;
+        _pctUnitFormat = null;
+    }
+
     internal void Draw(
         ID2D1RenderTarget target,
         HudModuleLayout layout,
@@ -253,6 +298,7 @@ internal sealed class GridArrayScene : IDisposable
         bool hasPacket,
         ShiftPointLearner learner,
         float maxRpm,
+        bool hasBoost,
         bool useLearnedRedline,
         int viewportX,
         int viewportY,
@@ -260,13 +306,17 @@ internal sealed class GridArrayScene : IDisposable
         int viewportHeight,
         double deltaSeconds)
     {
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.40f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRatio = ResolveRedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = spanRpm > 1f
+            ? HudDraw.RedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline)
+            : 0.75f;
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
 
         AdvanceFlash(packet, hasPacket, deltaSeconds);
@@ -281,39 +331,10 @@ internal sealed class GridArrayScene : IDisposable
         DrawPanel(target);
         DrawRpmBar(target, rpmRatio, redlineRatio, spanRpm);
         DrawSpeedAndGear(target, packet, hasPacket);
-        DrawLowerRow(target, packet, hasPacket);
+        DrawLowerRow(target, packet, hasPacket, hasBoost);
         DrawWheelCells(target, packet, hasPacket);
 
         target.Transform = caller;
-    }
-
-    /// <summary>转速量程：按千转向上取整，夹 4~16。与其它单表同一口径。</summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    /// <summary>
-    /// 红区比例。⚠️ <see cref="ShiftPointLearner.GetRedlineRatio"/> 的契约是「占 maxRpm」，
-    /// 而本表转速条按 spanRpm 铺，两者分母不同，必须换回转速再除。
-    /// </summary>
-    private static float ResolveRedlineRatio(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
-        {
-            return 0.75f;
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm) / spanRpm;
     }
 
     /// <summary>换挡瞬间档位框闪一下（原型 <c>sim.flash = 1</c> 后按 3.2/s 衰减）。</summary>
@@ -362,16 +383,8 @@ internal sealed class GridArrayScene : IDisposable
         Fill(target, OriginX, OriginY, BoundsRight, BoundsBottom, PanelFill);
         Box(target, 10.5f, 10.5f, CanvasWidth - 21f, CanvasHeight - 21f, LineColor, 1f, 1f);
 
-        (float x, float y, float dx, float dy)[] corners =
-        [
-            (10f, 10f, 1f, 1f),
-            (CanvasWidth - 10f, 10f, -1f, 1f),
-            (10f, CanvasHeight - 10f, 1f, -1f),
-            (CanvasWidth - 10f, CanvasHeight - 10f, -1f, -1f),
-        ];
-
-        ID2D1SolidColorBrush accent = GetBrush(target, WithAlpha(Accent, 0.9f));
-        foreach ((float x, float y, float dx, float dy) in corners)
+        ID2D1SolidColorBrush accent = GetBrush(target, HudDraw.WithAlpha(Accent, 0.9f));
+        foreach ((float x, float y, float dx, float dy) in Corners)
         {
             target.DrawLine(new Vector2(x, y), new Vector2(x + (dx * 14f), y), accent, 2f);
             target.DrawLine(new Vector2(x, y), new Vector2(x, y + (dy * 14f)), accent, 2f);
@@ -396,7 +409,7 @@ internal sealed class GridArrayScene : IDisposable
             float fraction = (float)i / segments;
             bool lit = fraction < rpmRatio;
             bool red = fraction >= redlineRatio;
-            Color4 color = WithAlpha(red ? RedColor : TextColor, lit ? 0.95f : 0.10f);
+            Color4 color = HudDraw.WithAlpha(red ? RedColor : TextColor, lit ? 0.95f : 0.10f);
 
             float x = BarLeft + (i * segWidth);
             Fill(target, x, BarTop, x + segWidth - BarGap, BarTop + BarHeight, color);
@@ -407,7 +420,7 @@ internal sealed class GridArrayScene : IDisposable
         {
             float fraction = (float)i / top;
             bool red = fraction >= redlineRatio;
-            Color4 color = WithAlpha(red ? RedColor : TextColor, red ? 0.9f : 0.5f);
+            Color4 color = HudDraw.WithAlpha(red ? RedColor : TextColor, red ? 0.9f : 0.5f);
             float x = BarLeft + (BarWidth * i / top);
 
             DrawCentered(target, _barNumberFormat, i.ToString(CultureInfo.InvariantCulture), x, BarNumberY, 18f, 12f, color);
@@ -430,7 +443,7 @@ internal sealed class GridArrayScene : IDisposable
             : "--";
         DrawSlots(target, _speedFormat, speedText, rightEdge, 126f, _speedSlot, SpeedSize * 0.62f, TextColor);
 
-        DrawLeftAligned(target, _kmhFormat, "km/h", rightEdge + 12f, 148f, _kmhWidth, KmhSize, WithAlpha(TextColor, 0.5f));
+        DrawLeftAligned(target, _kmhFormat, "km/h", rightEdge + 12f, 148f, _kmhWidth, KmhSize, HudDraw.WithAlpha(TextColor, 0.5f));
 
         float flashAlpha = _flash > 0f ? 0.5f + (0.5f * _flash) : 1f;
         Box(
@@ -449,31 +462,37 @@ internal sealed class GridArrayScene : IDisposable
     /// <summary>档位：1~10 两位定槽（十位幽灵 0），0 → N，-1 → R，11 → 沿用上一档。</summary>
     private void DrawGear(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
     {
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = "N";
+        int? gearValue = null;
+        if (hasPacket)
+        {
+            gearText = _gearText.Format(packet.GearNumber);
+            if (packet.GearNumber is >= -1 and <= 10)
+            {
+                _stableGearValue = packet.GearNumber is >= 1 and <= 10 ? packet.GearNumber : null;
+            }
+
+            gearValue = _stableGearValue;
+        }
+
         float centerX = GearBoxX + (GearBoxSize / 2f);
         float centerY = 126f;
 
-        if (gearText is "N" or "R" or "-")
-        {
-            DrawCentered(target, _gearFormat, gearText, centerX, centerY, 48f, GearSize * 0.62f, TextColor);
-            return;
-        }
-
-        if (!int.TryParse(gearText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int gear))
+        if (gearValue is not int value)
         {
             DrawCentered(target, _gearFormat, gearText, centerX, centerY, 48f, GearSize * 0.62f, TextColor);
             return;
         }
 
         // 十位：只有 10 档才是实心 1，其余档位画幽灵 0（alpha 0.16）。
-        int tens = gear / 10;
-        int ones = gear % 10;
-        DrawCentered(target, _gearFormat, tens.ToString(CultureInfo.InvariantCulture), centerX - 16f, centerY, 24f, GearSize * 0.62f, WithAlpha(TextColor, tens != 0 ? 1f : 0.16f));
+        int tens = value / 10;
+        int ones = value % 10;
+        DrawCentered(target, _gearFormat, tens.ToString(CultureInfo.InvariantCulture), centerX - 16f, centerY, 24f, GearSize * 0.62f, HudDraw.WithAlpha(TextColor, tens != 0 ? 1f : 0.16f));
         DrawCentered(target, _gearFormat, ones.ToString(CultureInfo.InvariantCulture), centerX + 16f, centerY, 24f, GearSize * 0.62f, TextColor);
     }
 
     /// <summary>第二行三宫格：扭矩 N·m / 功率 kW / 增压 bar（**只要数字，不要进度条**）。</summary>
-    private void DrawLowerRow(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
+    private void DrawLowerRow(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket, bool hasBoost)
     {
         string torqueText = hasPacket
             ? HudDraw.Truncate(Math.Max(0f, packet.TorqueNm), 0)
@@ -493,7 +512,9 @@ internal sealed class GridArrayScene : IDisposable
         Color4 boostColor = Accent;
         if (hasPacket)
         {
-            string boostText = HudDraw.Signed(packet.BoostBar, HudDraw.BoostDecimals);
+            // 判为无增压车（自吸）时增压恒为 0.00 —— 游戏对自吸车填的是垃圾值
+            // （实测 −1.01 bar ≈ −14.65 psi，比绝对真空还深，物理上不成立）。
+            string boostText = HudDraw.Signed(hasBoost ? packet.BoostBar : 0f, HudDraw.BoostDecimals);
             HudDraw.FixedCellsRightAligned(
                 target,
                 boostText,
@@ -509,7 +530,7 @@ internal sealed class GridArrayScene : IDisposable
             DrawSlots(target, _boostFormat, "--", boostX + 60f, 241f, BoostSize * 0.6f, BoostSize * 0.62f, PlaceholderColor);
         }
 
-        DrawLeftAligned(target, _boostUnitFormat, "bar", boostX + 100f, 241f, _boostUnitWidth, BoostUnitSize, WithAlpha(boostColor, 0.85f));
+        DrawLeftAligned(target, _boostUnitFormat, "bar", boostX + 100f, 241f, _boostUnitWidth, BoostUnitSize, HudDraw.WithAlpha(boostColor, 0.85f));
     }
 
     /// <summary>三宫格里「数值 + 单位」的共用画法（扭矩 / 功率）。</summary>
@@ -531,7 +552,7 @@ internal sealed class GridArrayScene : IDisposable
             241f,
             _valueUnitWidth,
             ValueUnitSize,
-            WithAlpha(TextColor, 0.6f));
+            HudDraw.WithAlpha(TextColor, 0.6f));
     }
 
     /// <summary>右侧 2×2：每格「轮胎形 + 悬挂微条 + 胎温 + 悬挂%」（左右两列镜像）。</summary>
@@ -539,43 +560,70 @@ internal sealed class GridArrayScene : IDisposable
     {
         Line(target, ColumnDividerX, 76f, ColumnDividerX, 294f, LineColor, 1f, 1f);
 
-        float[] temps = hasPacket
-            ? [
-                (packet.TireTempFrontLeft - 32f) * 5f / 9f,
-                (packet.TireTempFrontRight - 32f) * 5f / 9f,
-                (packet.TireTempRearLeft - 32f) * 5f / 9f,
-                (packet.TireTempRearRight - 32f) * 5f / 9f,
-            ]
-            : [float.NaN, float.NaN, float.NaN, float.NaN];
-
-        float[] suspensions = hasPacket
-            ? [
-                packet.NormalizedSuspensionTravelFrontLeft,
-                packet.NormalizedSuspensionTravelFrontRight,
-                packet.NormalizedSuspensionTravelRearLeft,
-                packet.NormalizedSuspensionTravelRearRight,
-            ]
-            : [0f, 0f, 0f, 0f];
-
-        // 四轮合成滑移：与经典面板的轮胎与悬挂模块同一输入，用于打滑描边与爆闪。
-        float[] slips = hasPacket
-            ? [
-                packet.TireCombinedSlipFrontLeft,
-                packet.TireCombinedSlipFrontRight,
-                packet.TireCombinedSlipRearLeft,
-                packet.TireCombinedSlipRearRight,
-            ]
-            : [0f, 0f, 0f, 0f];
-
         int index = 0;
         foreach (float cellY in CellY)
         {
             foreach (float cellX in CellX)
             {
-                DrawWheelCell(target, cellX, cellY, index, temps[index], suspensions[index], slips[index]);
+                float tempCelsius = GetTireTempCelsius(packet, hasPacket, index);
+                float suspension = GetSuspensionTravel(packet, hasPacket, index);
+                // 四轮合成滑移：与经典面板的轮胎与悬挂模块同一输入，用于打滑描边与爆闪。
+                float combinedSlip = GetCombinedSlip(packet, hasPacket, index);
+                DrawWheelCell(target, cellX, cellY, index, tempCelsius, suspension, combinedSlip);
                 index++;
             }
         }
+    }
+
+    private static float GetTireTempCelsius(in ForzaDataPacket packet, bool hasPacket, int index)
+    {
+        if (!hasPacket)
+        {
+            return float.NaN;
+        }
+
+        return index switch
+        {
+            0 => (packet.TireTempFrontLeft - 32f) * 5f / 9f,
+            1 => (packet.TireTempFrontRight - 32f) * 5f / 9f,
+            2 => (packet.TireTempRearLeft - 32f) * 5f / 9f,
+            3 => (packet.TireTempRearRight - 32f) * 5f / 9f,
+            _ => float.NaN,
+        };
+    }
+
+    private static float GetSuspensionTravel(in ForzaDataPacket packet, bool hasPacket, int index)
+    {
+        if (!hasPacket)
+        {
+            return 0f;
+        }
+
+        return index switch
+        {
+            0 => packet.NormalizedSuspensionTravelFrontLeft,
+            1 => packet.NormalizedSuspensionTravelFrontRight,
+            2 => packet.NormalizedSuspensionTravelRearLeft,
+            3 => packet.NormalizedSuspensionTravelRearRight,
+            _ => 0f,
+        };
+    }
+
+    private static float GetCombinedSlip(in ForzaDataPacket packet, bool hasPacket, int index)
+    {
+        if (!hasPacket)
+        {
+            return 0f;
+        }
+
+        return index switch
+        {
+            0 => packet.TireCombinedSlipFrontLeft,
+            1 => packet.TireCombinedSlipFrontRight,
+            2 => packet.TireCombinedSlipRearLeft,
+            3 => packet.TireCombinedSlipRearRight,
+            _ => 0f,
+        };
     }
 
     private void DrawWheelCell(
@@ -637,7 +685,7 @@ internal sealed class GridArrayScene : IDisposable
             target.DrawLine(
                 new Vector2(tireX + 5f, lineY),
                 new Vector2(tireX + 19f, lineY),
-                GetBrush(target, WithAlpha(TextColor, 0.35f)),
+                GetBrush(target, HudDraw.WithAlpha(TextColor, 0.35f)),
                 1f);
         }
 
@@ -663,7 +711,7 @@ internal sealed class GridArrayScene : IDisposable
         float ratio = Math.Clamp(suspension, 0f, 1f);
         string pctText = Math.Round(ratio * 100f).ToString(CultureInfo.InvariantCulture);
         float pctRightEdge = mirrored ? x + 14f + (3f * _pctSlot) : x + 58f + (3f * _pctSlot);
-        DrawSlots(target, _pctFormat, pctText, pctRightEdge, y + 72f, _pctSlot, PctSize * 0.62f, WithAlpha(TextColor, 0.6f));
+        DrawSlots(target, _pctFormat, pctText, pctRightEdge, y + 72f, _pctSlot, PctSize * 0.62f, HudDraw.WithAlpha(TextColor, 0.6f));
         DrawLeftAligned(
             target,
             _pctUnitFormat,
@@ -672,7 +720,7 @@ internal sealed class GridArrayScene : IDisposable
             y + 72f,
             _pctUnitWidth,
             PctUnitSize,
-            WithAlpha(TextColor, 0.6f));
+            HudDraw.WithAlpha(TextColor, 0.6f));
 
         // 悬挂微条 5 格：从下往上点亮，超过 82% 整条转琥珀（与经典面板同一口径）。
         int lit = (int)Math.Round(ratio * 5f);
@@ -683,7 +731,7 @@ internal sealed class GridArrayScene : IDisposable
         {
             bool on = k < lit;
             float cellTop = y + 30f + ((4 - k) * 10f);
-            Fill(target, barX, cellTop, barX + 7f, cellTop + 8f, on ? WithAlpha(litColor, 0.9f) : WithAlpha(TextColor, 0.12f));
+            Fill(target, barX, cellTop, barX + 7f, cellTop + 8f, on ? HudDraw.WithAlpha(litColor, 0.9f) : HudDraw.WithAlpha(TextColor, 0.12f));
         }
     }
 
@@ -706,25 +754,6 @@ internal sealed class GridArrayScene : IDisposable
         }
 
         return TireOverheat;
-    }
-
-    /// <summary>档位文本：0 →「N」、-1 →「R」、11（换挡中）沿用上一档。与其它单表同一口径。</summary>
-    private string FormatGear(int gearNumber)
-    {
-        if (gearNumber is >= 1 and <= 10)
-        {
-            _stableGearText = gearNumber.ToString(CultureInfo.InvariantCulture);
-        }
-        else if (gearNumber == 0)
-        {
-            _stableGearText = "N";
-        }
-        else if (gearNumber < 0)
-        {
-            _stableGearText = "R";
-        }
-
-        return _stableGearText;
     }
 
     // ── 绘制原语 ──
@@ -752,7 +781,7 @@ internal sealed class GridArrayScene : IDisposable
     {
         target.DrawRectangle(
             new RawRectF(x, y, x + width, y + height),
-            GetBrush(target, WithAlpha(color, alpha)),
+            GetBrush(target, HudDraw.WithAlpha(color, alpha)),
             strokeWidth);
     }
 
@@ -769,7 +798,7 @@ internal sealed class GridArrayScene : IDisposable
         target.DrawLine(
             new Vector2(x1, y1),
             new Vector2(x2, y2),
-            GetBrush(target, WithAlpha(color, alpha)),
+            GetBrush(target, HudDraw.WithAlpha(color, alpha)),
             strokeWidth);
     }
 
@@ -838,24 +867,7 @@ internal sealed class GridArrayScene : IDisposable
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (_brushes.TryGetValue(key, out ID2D1SolidColorBrush? brush))
-        {
-            return brush;
-        }
-
-        brush = target.CreateSolidColorBrush(color);
-        _brushes[key] = brush;
-        return brush;
-    }
-
-    private static Color4 WithAlpha(Color4 color, float alpha)
-        => new(color.R, color.G, color.B, Math.Clamp(alpha, 0f, 1f));
+        => _brushes.Get(target, color);
 
     /// <summary>`TireColor`（字节分量）→ D2D 画刷颜色；alpha 乘一个衰减系数用于爆闪。</summary>
     private static Color4 ToColor4(TireColor color, float alphaFactor)
@@ -865,6 +877,22 @@ internal sealed class GridArrayScene : IDisposable
             color.G / 255f,
             color.B / 255f,
             Math.Clamp(color.A / 255f * alphaFactor, 0f, 1f));
+    }
+
+    private void EnsureTextFormats()
+    {
+        _barNumberFormat ??= CreateFormat(BarNumberSize, FontWeight.SemiBold);
+        _speedFormat ??= CreateFormat(SpeedSize, FontWeight.SemiBold);
+        _kmhFormat ??= CreateFormat(KmhSize, FontWeight.SemiBold);
+        _gearFormat ??= CreateFormat(GearSize, FontWeight.Medium);
+        _valueFormat ??= CreateFormat(ValueSize, FontWeight.SemiBold);
+        _valueUnitFormat ??= CreateFormat(ValueUnitSize, FontWeight.SemiBold);
+        _boostFormat ??= CreateFormat(BoostSize, FontWeight.Bold);
+        _boostUnitFormat ??= CreateFormat(BoostUnitSize, FontWeight.SemiBold);
+        _tempFormat ??= CreateFormat(TempSize, FontWeight.Bold);
+        _tempUnitFormat ??= CreateFormat(TempUnitSize, FontWeight.SemiBold);
+        _pctFormat ??= CreateFormat(PctSize, FontWeight.SemiBold);
+        _pctUnitFormat ??= CreateFormat(PctUnitSize, FontWeight.SemiBold);
     }
 
     private IDWriteTextFormat? CreateFormat(float size, FontWeight weight)
@@ -884,57 +912,8 @@ internal sealed class GridArrayScene : IDisposable
         return format;
     }
 
-    /// <summary>字族筛选：优先 Rajdhani（原型主字族），退到 Orbitron / D-DIN。</summary>
-    private static string? ResolveFamilyName(IDWriteFontCollection? collection)
-    {
-        if (collection is null)
-        {
-            return null;
-        }
-
-        string[] candidates = ["Rajdhani", "Rajdhani SemiBold", "Rajdhani Bold", "Orbitron", "D-DIN"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
-    private static float MeasureWidestDigit(IDWriteFactory? dwrite, IDWriteTextFormat? format, float fallbackSize)
-    {
-        float widest = 0f;
-        for (char c = '0'; c <= '9'; c++)
-        {
-            widest = Math.Max(widest, HudDraw.MeasureAdvance(dwrite, format, c.ToString()));
-        }
-
-        return widest > 0.1f ? widest : fallbackSize * 0.6f;
-    }
-
     public void Dispose()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
-        {
-            brush.Dispose();
-        }
-
-        _brushes.Clear();
-
-        _barNumberFormat?.Dispose();
-        _speedFormat?.Dispose();
-        _kmhFormat?.Dispose();
-        _gearFormat?.Dispose();
-        _valueFormat?.Dispose();
-        _valueUnitFormat?.Dispose();
-        _boostFormat?.Dispose();
-        _boostUnitFormat?.Dispose();
-        _tempFormat?.Dispose();
-        _tempUnitFormat?.Dispose();
-        _pctFormat?.Dispose();
-        _pctUnitFormat?.Dispose();
+        InvalidateDeviceResources();
     }
 }

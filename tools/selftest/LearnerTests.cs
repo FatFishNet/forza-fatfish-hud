@@ -29,7 +29,7 @@ internal static class LearnerTests
     private static readonly string Root =
         Path.Combine(AppContext.BaseDirectory, "work");
 
-    public static void RunAll(string[] args)
+    public static void RunAll()
     {
         Console.WriteLine("C1 单元自检：ShiftPointLearner");
         Console.WriteLine();
@@ -88,7 +88,7 @@ internal static class LearnerTests
     {
         // 8000 转、锯齿峰 7640 → 断油 7600（= 峰 − CutExtensionRpm 40）。
         // 7600/8000 = 0.95 ≥ 0.88 → 窄红区系数 1.7：8000 − (8000−7600)×1.7 = 7320 → 0.915
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             LearnSawtooth(learner, maxRpm: 8000f, gear: 4, highRpm: 7640, lowRpm: 7520, frames: 60);
@@ -100,6 +100,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -108,7 +109,7 @@ internal static class LearnerTests
     {
         // 锯齿峰 6840 → 断油 6800。/8000 = 0.85 < 0.88 → 宽红区系数 1.9：
         // 8000 − (8000−6800)×1.9 = 5720 → 0.715
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             LearnSawtooth(learner, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
@@ -120,6 +121,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -133,7 +135,7 @@ internal static class LearnerTests
         // 别想着改成读 json 数样本条数：落盘靠 `SaveIntervalMs = 5000` 的 tick 驱动，
         // 而要凑够 5000ms 就得把帧间隔拉到 40ms×125 帧，那样远超 1200ms 的断油窗口，
         // 样本会被反复确认塞满 CutValues —— 黑盒看不到「只有 1 条」这个事实。
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -148,6 +150,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -155,7 +158,7 @@ internal static class LearnerTests
     private static void ShiftHintRatios()
     {
         // 预警 = cut×0.93、最佳 = cut×0.98，都除以 max
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             LearnSawtooth(learner, maxRpm: 8000f, gear: 4, highRpm: 7640, lowRpm: 7520, frames: 60);
@@ -167,6 +170,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -175,7 +179,7 @@ internal static class LearnerTests
 
     private static void EmptyLearnerFallsBackToAuto()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
@@ -184,6 +188,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -192,7 +197,7 @@ internal static class LearnerTests
     {
         // 两次升挡：4→5 时档内峰值 7000，5→6 时 7400。
         // 学不到断油 → 红区 = 升挡中位数 7200 ÷ 8000 = 0.90
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -208,6 +213,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -229,7 +235,7 @@ internal static class LearnerTests
     /// </summary>
     private static void RedlineStableUnderMaxRpmJitter()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -262,6 +268,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -272,7 +279,7 @@ internal static class LearnerTests
     /// </summary>
     private static void MaxRpmResetsOnCarChange()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -291,6 +298,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -314,7 +322,7 @@ internal static class LearnerTests
     /// </summary>
     private static void MaxRpmSurvivesTuneChange()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             // ⚠️ 本用例**只测缺陷 1（量程重置误判）**，必须把缺陷 3（PI 换档案）隔离掉，
@@ -380,6 +388,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -387,7 +396,7 @@ internal static class LearnerTests
     private static void MedianShiftEvenCount()
     {        // 2 条样本时 Median 必须取中间两个的平均（7200）。
         // 旧实现写的是 values[values.Length / 2]，偶数条会取到 7400 —— 这里就是那道闸。
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -405,6 +414,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -419,7 +429,9 @@ internal static class LearnerTests
         try
         {
             WriteDirtyProfile(dir, cutValues: [7960], cutRpm: 7960, maxWotRpm: 0, maxGearSeen: 0);
-            learner = new ShiftPointLearner(dir);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
 
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
 
@@ -429,6 +441,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -452,7 +465,9 @@ internal static class LearnerTests
         try
         {
             WriteDirtyProfile(dir, cutValues: [7960], cutRpm: 7960, maxWotRpm: 0, maxGearSeen: 0);
-            learner = new ShiftPointLearner(dir);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
 
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
 
@@ -465,6 +480,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -475,7 +491,7 @@ internal static class LearnerTests
     /// </summary>
     private static void HasLearnedCutPositiveCase()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             LearnSawtooth(learner, maxRpm: 8000f, gear: 4, highRpm: 7640, lowRpm: 7520, frames: 60);
@@ -486,6 +502,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -498,7 +515,9 @@ internal static class LearnerTests
         try
         {
             WriteDirtyProfile(dir, cutValues: [], cutRpm: null, maxWotRpm: 7999.995, maxGearSeen: 0);
-            learner = new ShiftPointLearner(dir);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
 
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
             Harness.Equal("MaxWotRpm 原值仍可读", learner.GetMaxWotRpm(probe), 7999.995, 1e-3);
@@ -506,6 +525,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -521,7 +541,9 @@ internal static class LearnerTests
         try
         {
             WriteDirtyProfile(dir, cutValues: [], cutRpm: null, maxWotRpm: 7999.995, maxGearSeen: 0);
-            learner = new ShiftPointLearner(dir);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
 
             LearnSawtooth(learner, maxRpm: 8000f, gear: 4, highRpm: 7640, lowRpm: 7520, frames: 200);
 
@@ -531,6 +553,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -542,7 +565,9 @@ internal static class LearnerTests
         try
         {
             WriteDirtyProfile(dir, cutValues: [], cutRpm: null, maxWotRpm: 7999.995, maxGearSeen: 0);
-            learner = new ShiftPointLearner(dir);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
 
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
             Harness.False("清档前学不到", learner.HasLearnedCut(probe));
@@ -556,6 +581,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -565,7 +591,7 @@ internal static class LearnerTests
     private static void MaxGearIgnoresEleven()
     {
         // 11 是「换挡中」，不是档位。曾漏掉这层判断，12 辆车全记成 MaxGearSeen = 11。
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -582,6 +608,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -589,7 +616,7 @@ internal static class LearnerTests
     private static void MaxGearIgnoresNeutral()
     {
         // 0 → GearNumber -1（倒挡/空挡），同样不是前进档。
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -603,6 +630,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -614,13 +642,16 @@ internal static class LearnerTests
         try
         {
             WriteDirtyProfile(dir, cutValues: [], cutRpm: null, maxWotRpm: 0, maxGearSeen: 11);
-            learner = new ShiftPointLearner(dir);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
 
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
             Harness.Equal("Load 时越界值应归零", learner.GetMaxGearSeen(probe), 0);
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -631,7 +662,7 @@ internal static class LearnerTests
     {
         // 怠速是会漂移的实时读数（冷车/进菜单读到 1011，开起来回落到 800）。
         // 拿它当键会让同一辆车分裂成两个档案，表现为「红区忽大忽小、玩久了变小」。
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -652,6 +683,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -659,7 +691,7 @@ internal static class LearnerTests
     private static void CutInfoFallbackMaxRpm()
     {
         // 菜单/车库/暂停时游戏不发 EngineMaxRpm（为 0），GetCutInfo 的 max 要兜底 8000。
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             ForzaDataPacket menu = MakePacket(maxRpm: 0f, gear: 0);
@@ -671,6 +703,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -866,7 +899,7 @@ internal static class LearnerTests
     /// </summary>
     private static void LowGearSpeedRiseStillLearns()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -878,6 +911,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -895,7 +929,7 @@ internal static class LearnerTests
     /// </summary>
     private static void HighGearSpeedRiseRejected()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -908,6 +942,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -925,7 +960,7 @@ internal static class LearnerTests
     /// </summary>
     private static void LowRpmEngineSmallAmplitudeLearns()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -937,6 +972,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -951,7 +987,7 @@ internal static class LearnerTests
     /// </summary>
     private static void WotThresholdBoundary()
     {
-        ShiftPointLearner below = NewLearner(out string dir1);
+        using ShiftPointLearner below = NewLearner(out string dir1);
         try
         {
             long tick = 1000;
@@ -963,10 +999,11 @@ internal static class LearnerTests
         }
         finally
         {
+            below?.Dispose();
             Cleanup(dir1);
         }
 
-        ShiftPointLearner above = NewLearner(out string dir2);
+        using ShiftPointLearner above = NewLearner(out string dir2);
         try
         {
             long tick = 1000;
@@ -978,6 +1015,7 @@ internal static class LearnerTests
         }
         finally
         {
+            above?.Dispose();
             Cleanup(dir2);
         }
     }
@@ -1000,7 +1038,7 @@ internal static class LearnerTests
     /// </summary>
     private static void SlipGateSkipsShiftSample()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1020,6 +1058,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1046,7 +1085,7 @@ internal static class LearnerTests
     private static void CutSlipGateCoversAllGears()
     {
         // ① 脏：3 档打滑 8.6，必须学不到（真断油不会在打滑时发生）
-        ShiftPointLearner dirty = NewLearner(out string dir1);
+        using ShiftPointLearner dirty = NewLearner(out string dir1);
         try
         {
             long tick = 1000;
@@ -1060,12 +1099,13 @@ internal static class LearnerTests
         }
         finally
         {
+            dirty?.Dispose();
             Cleanup(dir1);
         }
 
         // ② 干净对照：同样的 3 档锯齿，滑移 0.4 必须学到。
         //    没有这一条，闸门被改成「全拒绝」时上一条照样绿 —— 那就是空断言。
-        ShiftPointLearner clean = NewLearner(out string dir2);
+        using ShiftPointLearner clean = NewLearner(out string dir2);
         try
         {
             long tick = 1000;
@@ -1079,6 +1119,7 @@ internal static class LearnerTests
         }
         finally
         {
+            clean?.Dispose();
             Cleanup(dir2);
         }
     }
@@ -1100,7 +1141,7 @@ internal static class LearnerTests
     private static void CutSlipGateOneStricterThanGlobal()
     {
         // ① 1 档滑移 1.35：严格阈值 1.2 会拒，宽阈值 1.5 会放 —— 必须是「拒」
-        ShiftPointLearner strict = NewLearner(out string dir1);
+        using ShiftPointLearner strict = NewLearner(out string dir1);
         try
         {
             long tick = 1000;
@@ -1114,11 +1155,12 @@ internal static class LearnerTests
         }
         finally
         {
+            strict?.Dispose();
             Cleanup(dir1);
         }
 
         // ② 1 档滑移 1.1：在 1.2 以内，必须能学到 —— 否则闸门被改成全拒也是绿的
-        ShiftPointLearner ok = NewLearner(out string dir2);
+        using ShiftPointLearner ok = NewLearner(out string dir2);
         try
         {
             long tick = 1000;
@@ -1130,6 +1172,7 @@ internal static class LearnerTests
         }
         finally
         {
+            ok?.Dispose();
             Cleanup(dir2);
         }
     }
@@ -1143,7 +1186,7 @@ internal static class LearnerTests
     /// </summary>
     private static void SteerGateSkipsShiftSample()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1162,6 +1205,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1176,7 +1220,7 @@ internal static class LearnerTests
     /// </summary>
     private static void ThrottleGateSkipsShiftSample()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1195,6 +1239,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1212,7 +1257,7 @@ internal static class LearnerTests
     /// </summary>
     private static void LowGearTooFastSpeedRiseRejected()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1224,6 +1269,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1242,7 +1288,7 @@ internal static class LearnerTests
     /// </summary>
     private static void ShiftGatesAcceptCleanSamples()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1264,6 +1310,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1281,7 +1328,7 @@ internal static class LearnerTests
     /// </summary>
     private static void AboveLowGearUsesStrictTolerance()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1293,6 +1340,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1312,7 +1360,7 @@ internal static class LearnerTests
     /// </summary>
     private static void ClimbingSawtoothRejected()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1328,6 +1376,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1345,7 +1394,7 @@ internal static class LearnerTests
     /// </summary>
     private static void SlightDriftStillAccepted()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1361,6 +1410,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1375,7 +1425,7 @@ internal static class LearnerTests
     /// </summary>
     private static void HighGearSmallSpeedRiseAccepted()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1388,6 +1438,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }
@@ -1406,7 +1457,7 @@ internal static class LearnerTests
     /// </summary>
     private static void ShiftMedianUsesRecentThree()
     {
-        ShiftPointLearner learner = NewLearner(out string dir);
+        using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
@@ -1425,6 +1476,7 @@ internal static class LearnerTests
         }
         finally
         {
+            learner?.Dispose();
             Cleanup(dir);
         }
     }

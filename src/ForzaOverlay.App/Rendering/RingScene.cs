@@ -118,7 +118,7 @@ internal sealed class RingScene : IDisposable
     /// 实测（46px 字号，2026-11-26）：单字墨迹 24px、888 总宽 68px，单字进位 22.7px，取 23。
     /// </para>
     /// <para>
-    /// 用**中心定槽**（<see cref="HudDraw.FixedDigits"/>）而不是右对齐：
+    /// 用**中心定槽**（<see cref="HudDraw.FixedDigits(ID2D1RenderTarget, string, IDWriteTextFormat?, ID2D1Brush, float, float, float, float)"/>）而不是右对齐：
     /// 速度表在表盘正中，块中心必须钉在 <see cref="Cx"/>。右对齐会让一位数偏右、三位数偏左各一格。
     /// 定槽后「11」与「88」逐位落点完全相同，只在数字位数变化（99→100）时有一次性位移，那是必然的。
     /// </para>
@@ -207,10 +207,18 @@ internal sealed class RingScene : IDisposable
     private IDWriteTextFormat? _kmhFormat;
     private IDWriteTextFormat? _boostTextFormat;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearFormatter = new(neutralIsN: true, initialGear: 0);
 
     private ID2D1StrokeStyle? _roundStroke;
     private ID2D1StrokeStyle? _flatStroke;
+
+    // 恒定角弧缓存：主底轨与增压底轨。动态端点仍每帧现建。
+    private ID2D1PathGeometry? _trackGeometry;
+    private ID2D1PathGeometry? _boostTrackGeometry;
+    private IntPtr _arcFactoryPointer;
+
+    private bool _disposed;
 
     /// <summary>换挡闪光强度 0~1，随帧衰减。原型用它驱动档位放大 + 辉光 + 方向箭头。</summary>
     private float _flash;
@@ -221,13 +229,11 @@ internal sealed class RingScene : IDisposable
     /// <summary>上一帧档位，用于判断换挡；<c>int.MinValue</c> 表示还没有效样本。</summary>
     private int _lastGear = int.MinValue;
 
-    private string _stableGearText = "N";
-
     internal RingScene(IDWriteFactory? dwrite, IDWriteFontCollection? customFonts)
     {
         _dwrite = dwrite;
         _fonts = customFonts;
-        _family = FindFamilyName(customFonts) ?? "Rajdhani";
+        _family = HudDraw.ResolveFamilyName(customFonts, HudDraw.BasicNumberFontCandidates) ?? "Rajdhani";
 
         _tickNumFormat = CreateFormat(TickNumSize, FontWeight.Bold);
         _rpmLabelFormat = CreateFormat(RpmLabelSize, FontWeight.SemiBold);
@@ -240,7 +246,7 @@ internal sealed class RingScene : IDisposable
     }
 
     /// <summary>
-    /// 建文字格式。**只允许在构造期调用** —— 每帧新建 IDWriteTextFormat 会持续分配，
+    /// 建文字格式。只在构造或设备重建后调用 —— 每帧新建 IDWriteTextFormat 会持续分配，
     /// 动态字号（换挡放大）改用 Matrix3x2 变换缩放，不再重建格式。
     /// </summary>
     private IDWriteTextFormat? CreateFormat(float size, FontWeight weight)
@@ -260,6 +266,24 @@ internal sealed class RingScene : IDisposable
         format.ParagraphAlignment = ParagraphAlignment.Center;
         format.WordWrapping = WordWrapping.NoWrap;
         return format;
+    }
+
+    /// <summary>设备重建后懒建文字格式；正常帧不重复创建。</summary>
+    private void EnsureTextFormats()
+    {
+        if (_dwrite is null || _tickNumFormat is not null)
+        {
+            return;
+        }
+
+        _tickNumFormat = CreateFormat(TickNumSize, FontWeight.Bold);
+        _rpmLabelFormat = CreateFormat(RpmLabelSize, FontWeight.SemiBold);
+        _gearLabelFormat = CreateFormat(GearLabelSize, FontWeight.Bold);
+        _gearNumberFormat = CreateFormat(GearNumberSize, FontWeight.Bold);
+        _speedFormat = CreateFormat(SpeedSize, FontWeight.Bold);
+        _kmhFormat = CreateFormat(KmhSize, FontWeight.Bold);
+        _boostTextFormat = CreateFormat(BoostTextSize, FontWeight.Bold);
+        MeasureBoostRow();
     }
 
     /// <summary>
@@ -283,26 +307,6 @@ internal sealed class RingScene : IDisposable
         _boostCells = HudDraw.BuildSignedCells(_dwrite, _boostTextFormat, BoostDecimals, BoostTextSize);
     }
 
-    /// <summary>在内置字体集合里找 Rajdhani；名字可能带字重后缀。</summary>
-    private static string? FindFamilyName(IDWriteFontCollection? collection)
-    {
-        if (collection is null)
-        {
-            return null;
-        }
-
-        string[] candidates = ["Rajdhani", "Rajdhani SemiBold", "Rajdhani-SemiBold"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
     internal void Draw(
         ID2D1RenderTarget target,
         HudModuleLayout layout,
@@ -310,6 +314,7 @@ internal sealed class RingScene : IDisposable
         bool hasPacket,
         ShiftPointLearner learner,
         float maxRpm,
+        bool hasBoost,
         bool useLearnedRedline,
         int viewportX,
         int viewportY,
@@ -317,16 +322,25 @@ internal sealed class RingScene : IDisposable
         int viewportHeight,
         double deltaSeconds)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.26f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRatio = ResolveRedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = HudDraw.RedlineRatio(learner, in packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
 
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
-        float boostValue = hasPacket ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
+        // 判为无增压车（自吸）时增压恒为 0.00 —— 游戏对自吸车填的是垃圾值
+        // （实测 −1.01 bar ≈ −14.65 psi，比绝对真空还深，物理上不成立）。
+        float boostValue = hasPacket && hasBoost ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
 
         AdvanceFlash(hasPacket ? packet.GearNumber : int.MinValue, deltaSeconds);
 
@@ -340,47 +354,9 @@ internal sealed class RingScene : IDisposable
         DrawNumbers(target, spanRpm, redlineRatio);
         DrawStaticLabels(target);
         DrawBoostArc(target, boostValue);
-        DrawGearAndSpeed(target, packet, hasPacket);
+        DrawGearAndSpeed(target, packet, hasPacket, boostValue);
 
         target.Transform = caller;
-    }
-
-    /// <summary>
-    /// 转速量程：按千转向上取整（7500→8 千转），夹在 4~16 之间。
-    /// 与 ES / 咬地鲨各自维护一份 —— 单表要按整数千转标数字，零头量程没法标刻度。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    /// <summary>
-    /// 红区起点比例（**占表盘量程 spanRpm**，可直接当弧比例用）。
-    /// <para>
-    /// learner 返回的是「占 maxRpm」的比例，必须先乘 maxRpm 换成真实转速，再除以表盘量程 spanRpm。
-    /// 曾直接把 learner 的返回值当弧比例 —— 两个分母不同（maxRpm 通常是整千，spanRpm 是
-    /// 千转向上取整，如 9500 → 10000），红区会被抬高 (span−max)/max ≈ 5%，
-    /// 表现为「红区起点偏右、红区带比咬地鲨窄」。2026-11-28 用户实机对比发现，
-    /// 与 ES / 漂移锁链 同一个 bug，只有咬地鲨写对了。
-    /// </para>
-    /// </summary>
-    private static float ResolveRedlineRatio(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
-        {
-            return 0.75f;
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm) / spanRpm;
     }
 
     /// <summary>换挡闪光推进：档位变化时置 1，之后按原型速率衰减。</summary>
@@ -412,7 +388,7 @@ internal sealed class RingScene : IDisposable
     private void DrawTrack(ID2D1RenderTarget target)
     {
         // 底轨用圆头：原型 ring() 的默认 cap 是 "round"，只有内圈显式传了 "butt"。
-        DrawArc(target, RadialR, StartAngleDeg, StartAngleDeg + SweepDeg, TrackColor, RadialWidth, RoundStroke(target));
+        target.DrawGeometry(GetTrackGeometry(target), GetBrush(target, TrackColor), RadialWidth, RoundStroke(target));
     }
 
     private void DrawValueArc(ID2D1RenderTarget target, float rpmRatio, float redlineRatio)
@@ -533,8 +509,8 @@ internal sealed class RingScene : IDisposable
     /// </summary>
     private void DrawBoostArc(ID2D1RenderTarget target, float boostValue)
     {
-        // 底轨
-        DrawArc(target, BoostR, BoostStartDeg, BoostEndDeg, TrackColor, BoostWidth, RoundStroke(target));
+        // 底轨角度恒定，缓存复用；零位标记与动态端点仍逐帧绘制。
+        target.DrawGeometry(GetBoostTrackGeometry(target), GetBrush(target, TrackColor), BoostWidth, RoundStroke(target));
 
         float zeroAngle = BoostStartDeg + ((BoostEndDeg - BoostStartDeg) * BoostZeroFraction);
         Vector2 zeroPoint = PointOn(BoostR, zeroAngle);
@@ -553,9 +529,9 @@ internal sealed class RingScene : IDisposable
         }
     }
 
-    private void DrawGearAndSpeed(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
+    private void DrawGearAndSpeed(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket, float boostValue)
     {
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearFormatter.Format(packet.GearNumber) : "N";
         string speedText = hasPacket ? HudDraw.Truncate(Math.Max(packet.SpeedKmh, 0f), 0) : "--";
 
         // 档位数字：换挡瞬间放大并带紫色辉光（原型 96 * (1 + flash*.12)）。
@@ -619,7 +595,6 @@ internal sealed class RingScene : IDisposable
         // 整行拆三段（BOOST / 定槽数字 / bar）按实测宽度拼起来再整组居中：
         // 数字段内部逐格落位，所以数值变化时只有数字本身在换，
         // BOOST 与 bar 不会跟着左右挪（用户 2026-11-26 要求「不跳动」）。
-        float boostValue = hasPacket ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
         string boostDigits = HudDraw.Signed(boostValue, BoostDecimals);
         ID2D1SolidColorBrush boostBrush = GetBrush(
             target,
@@ -674,7 +649,7 @@ internal sealed class RingScene : IDisposable
         float ay = Cy + GearNumberDy;
         Color4 color = up ? ShiftUpColor : ShiftDownColor;
 
-        ID2D1PathGeometry geometry = target.Factory.CreatePathGeometry();
+        using ID2D1PathGeometry geometry = target.Factory.CreatePathGeometry();
         using (ID2D1GeometrySink sink = geometry.Open())
         {
             if (up)
@@ -695,32 +670,49 @@ internal sealed class RingScene : IDisposable
         }
 
         target.FillGeometry(geometry, GetBrush(target, new Color4(color.R, color.G, color.B, _flash)));
-        geometry.Dispose();
-    }
-
-    /// <summary>档位文案：-1→R、0→N、1..10 原样、11 是换挡瞬间，保持上一帧。</summary>
-    private string FormatGear(int gear)
-    {
-        string text = gear switch
-        {
-            11 => _stableGearText,
-            < 0 => "R",
-            0 => "N",
-            <= 10 => gear.ToString(CultureInfo.InvariantCulture),
-            _ => _stableGearText,
-        };
-
-        _stableGearText = text;
-        return text;
     }
 
     /// <summary>极坐标 → 直角坐标。0° 正右、顺时针（y 向下），与咬地鲨 / ES 同系。</summary>
     private static Vector2 PointOn(float radius, float angleDeg)
+        => HudDraw.PointOn(Cx, Cy, radius, angleDeg);
+
+    /// <summary>主底轨角度恒定，按 D2D 工厂身份缓存几何。</summary>
+    private ID2D1PathGeometry GetTrackGeometry(ID2D1RenderTarget target)
     {
-        double radians = angleDeg * Math.PI / 180.0;
-        return new Vector2(
-            Cx + (float)(radius * Math.Cos(radians)),
-            Cy + (float)(radius * Math.Sin(radians)));
+        return GetTrackGeometry(target, RadialR, StartAngleDeg, StartAngleDeg + SweepDeg, ref _trackGeometry);
+    }
+
+    /// <summary>增压底轨角度恒定，缓存复用；动态端点仍逐帧现建。</summary>
+    private ID2D1PathGeometry GetBoostTrackGeometry(ID2D1RenderTarget target)
+    {
+        return GetTrackGeometry(target, BoostR, BoostStartDeg, BoostEndDeg, ref _boostTrackGeometry);
+    }
+
+    private ID2D1PathGeometry GetTrackGeometry(
+        ID2D1RenderTarget target,
+        float radius,
+        float fromDeg,
+        float toDeg,
+        ref ID2D1PathGeometry? cached)
+    {
+        ID2D1Factory factory = target.Factory;
+        IntPtr factoryPointer = factory.NativePointer;
+        if (_arcFactoryPointer != factoryPointer)
+        {
+            DisposeTrackGeometries();
+            _arcFactoryPointer = factoryPointer;
+        }
+
+        cached ??= BuildAbsoluteArcGeometry(factory, Cx, Cy, radius, fromDeg, toDeg);
+        return cached;
+    }
+
+    private void DisposeTrackGeometries()
+    {
+        _trackGeometry?.Dispose();
+        _trackGeometry = null;
+        _boostTrackGeometry?.Dispose();
+        _boostTrackGeometry = null;
     }
 
     /// <summary>
@@ -742,10 +734,31 @@ internal sealed class RingScene : IDisposable
             return;
         }
 
-        Vector2 start = PointOn(radius, fromDeg);
-        Vector2 end = PointOn(radius, toDeg);
+        using ID2D1PathGeometry geometry = BuildArcGeometry(target.Factory, radius, fromDeg, toDeg);
+        target.DrawGeometry(geometry, GetBrush(target, color), width, style);
+    }
 
-        ID2D1PathGeometry geometry = target.Factory.CreatePathGeometry();
+    private static ID2D1PathGeometry BuildArcGeometry(
+        ID2D1Factory factory,
+        float radius,
+        float fromDeg,
+        float toDeg)
+        => BuildAbsoluteArcGeometry(factory, Cx, Cy, radius, fromDeg, toDeg);
+
+    private static ID2D1PathGeometry BuildAbsoluteArcGeometry(
+        ID2D1Factory factory,
+        float cx,
+        float cy,
+        float radius,
+        float fromDeg,
+        float toDeg)
+    {
+        bool clockwise = toDeg >= fromDeg;
+        float span = Math.Abs(toDeg - fromDeg);
+        Vector2 start = HudDraw.PointOn(cx, cy, radius, fromDeg);
+        Vector2 end = HudDraw.PointOn(cx, cy, radius, toDeg);
+
+        ID2D1PathGeometry geometry = factory.CreatePathGeometry();
         using (ID2D1GeometrySink sink = geometry.Open())
         {
             sink.BeginFigure(start, FigureBegin.Hollow);
@@ -754,32 +767,18 @@ internal sealed class RingScene : IDisposable
                 Point = end,
                 Size = new Size(radius, radius),
                 RotationAngle = 0f,
-                SweepDirection = delta > 0f ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
-                ArcSize = Math.Abs(delta) > 180f ? ArcSize.Large : ArcSize.Small,
+                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
+                ArcSize = span > 180f ? ArcSize.Large : ArcSize.Small,
             });
             sink.EndFigure(FigureEnd.Open);
             sink.Close();
         }
 
-        target.DrawGeometry(geometry, GetBrush(target, color), width, style);
-        geometry.Dispose();
+        return geometry;
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (!_brushes.TryGetValue(key, out ID2D1SolidColorBrush? brush))
-        {
-            brush = target.CreateSolidColorBrush(color);
-            _brushes[key] = brush;
-        }
-
-        return brush;
-    }
+        => _brushes.Get(target, color);
 
     // ⚠️ 这两个 StrokeStyle 由 Factory 创建后长期缓存，不能包 using —— Dispose 掉下一帧就崩。
     private ID2D1StrokeStyle RoundStroke(ID2D1RenderTarget target)
@@ -804,24 +803,67 @@ internal sealed class RingScene : IDisposable
         return _flatStroke;
     }
 
-    public void Dispose()
+    /// <summary>设备重建前由渲染线程失效资源；保留稳定档位、闪光与共享字体集合。</summary>
+    internal void InvalidateDeviceResources()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
-        {
-            brush.Dispose();
-        }
+        DisposeTrackGeometries();
+        _arcFactoryPointer = IntPtr.Zero;
 
-        _brushes.Clear();
+        _brushes.Invalidate();
 
         _tickNumFormat?.Dispose();
+        _tickNumFormat = null;
         _rpmLabelFormat?.Dispose();
+        _rpmLabelFormat = null;
         _gearLabelFormat?.Dispose();
+        _gearLabelFormat = null;
         _gearNumberFormat?.Dispose();
+        _gearNumberFormat = null;
         _speedFormat?.Dispose();
+        _speedFormat = null;
         _kmhFormat?.Dispose();
+        _kmhFormat = null;
         _boostTextFormat?.Dispose();
+        _boostTextFormat = null;
 
         _roundStroke?.Dispose();
+        _roundStroke = null;
         _flatStroke?.Dispose();
+        _flatStroke = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        DisposeTrackGeometries();
+        _arcFactoryPointer = IntPtr.Zero;
+
+        _brushes.Invalidate();
+
+        _tickNumFormat?.Dispose();
+        _tickNumFormat = null;
+        _rpmLabelFormat?.Dispose();
+        _rpmLabelFormat = null;
+        _gearLabelFormat?.Dispose();
+        _gearLabelFormat = null;
+        _gearNumberFormat?.Dispose();
+        _gearNumberFormat = null;
+        _speedFormat?.Dispose();
+        _speedFormat = null;
+        _kmhFormat?.Dispose();
+        _kmhFormat = null;
+        _boostTextFormat?.Dispose();
+        _boostTextFormat = null;
+
+        _roundStroke?.Dispose();
+        _roundStroke = null;
+        _flatStroke?.Dispose();
+        _flatStroke = null;
     }
 }

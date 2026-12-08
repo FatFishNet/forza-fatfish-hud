@@ -62,6 +62,22 @@ internal sealed class SnapshotOptions
     public bool ShowHelp { get; private set; }
 
     /// <summary>
+    /// 连续渲染同一状态 N 次，逐字节比对，用来确认「这个样式出图是否确定」。
+    /// <para>
+    /// **为什么需要它**（2026-12-09）：NFS19 同一条命令连跑 8 次会随机产出两种结果
+    /// （70270 / 70273 字节），逐像素只差 **1 个像素、最大通道差 1** —— 是 D2D 驱动的
+    /// 抗锯齿抖动，不是渲染逻辑里有随机源（`Nfs19Scene` 全文不含 Random/TickCount）。
+    /// 没有这个开关时，改完代码复跑快照会看到「有差异」，无法区分是**自己的改动**
+    /// 还是**工具抖动**，很容易误判成回归或误判成「改对了」。
+    /// </para>
+    /// <para>
+    /// 用法：<c>--repeat 8</c>。≥2 时只写第一张图到 <c>-o</c>，其余帧在内存里比对。
+    /// 结论按「有几种不同结果」给出，不依赖运气。
+    /// </para>
+    /// </summary>
+    public int Repeat { get; private set; } = 1;
+
+    /// <summary>
     /// 预设批量模式。非空时忽略单个数据参数，按预设列表渲出一组图。
     /// 目前只有 <c>extremes</c>：把官方遥测文档里会遇到的边界值全跑一遍。
     /// </summary>
@@ -122,9 +138,17 @@ internal sealed class SnapshotOptions
               --torque <N·m>      扭矩（默认 480）；验 4 位数边界时给 1000 以上
               --power <瓦特>      功率（默认 320000 ≈ 320 kW）
 
+            确定性自检
+              --repeat <N>        连续渲染 N 次并逐字节比对（默认 1 = 关闭）
+                                  NFS19 实测会出现 1 像素的抗锯齿抖动，
+                                  复跑快照比对前先用它确认这个样式是否确定
+
             示例
               # 咬地鲨，静置小图
               snapshot --style altezza -o out.png
+
+              # 确认 nfs19 出图是否确定（连渲 8 次）
+              snapshot --style nfs19 --width 640 --height 479 -o out.png --repeat 8
 
               # 咬地鲨，10 档高速，验双格档位与指针爆表
               snapshot --style altezza --rpm 7800 --speed 500 --gear 10 -o fast.png
@@ -236,6 +260,10 @@ internal sealed class SnapshotOptions
 
                 case "--power":
                     options.PowerWatts = ParseFloat(Next(args, ref i));
+                    break;
+
+                case "--repeat":
+                    options.Repeat = (int)Math.Clamp(ParseFloat(Next(args, ref i)), 1, 100);
                     break;
 
                 default:

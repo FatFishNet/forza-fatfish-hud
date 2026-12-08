@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using ForzaOverlay.App.Services;
@@ -6,8 +7,8 @@ using ForzaOverlay.Core.Configuration;
 using ForzaOverlay.Core.Learning;
 using ForzaOverlay.Core.Telemetry;
 using ForzaOverlay.Core.Visuals;
+using SharpGen.Runtime;
 using Vortice;
-using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -22,8 +23,6 @@ namespace ForzaOverlay.App.Rendering;
 /// </summary>
 public sealed class HudScene : IDisposable
 {
-    private readonly float _screenWidth;
-    private readonly float _screenHeight;
     private readonly object _packetLock = new();
     private readonly object _viewportLock = new();
     private int _viewportX;
@@ -34,16 +33,18 @@ public sealed class HudScene : IDisposable
     private readonly IDWriteFactory? _dwrite;
     private readonly IDWriteFontCollection1? _customFonts;
     private readonly string? _customFamilyName;
-    private readonly IDWriteTextFormat? _perfTitleFormat;
-    private readonly IDWriteTextFormat? _perfLabelFormat;
-    private readonly IDWriteTextFormat? _perfValueFormat;
-    private readonly IDWriteTextFormat? _classicValueFormat;
-    private readonly IDWriteTextFormat? _classicRpmFormat;
-    private readonly IDWriteTextFormat? _classicSpeedFormat;
-    private readonly IDWriteTextFormat? _classicGearFormat;
-    private readonly IDWriteTextFormat? _classicLabelFormat;
-    private readonly IDWriteTextFormat? _classicLabel15Format;
-    private readonly IDWriteTextFormat? _classicUnit15Format;
+    private bool _disposed;
+    private int _deviceResourcesInvalidationRequested;
+    private IDWriteTextFormat? _perfTitleFormat;
+    private IDWriteTextFormat? _perfLabelFormat;
+    private IDWriteTextFormat? _perfValueFormat;
+    private IDWriteTextFormat? _classicValueFormat;
+    private IDWriteTextFormat? _classicRpmFormat;
+    private IDWriteTextFormat? _classicSpeedFormat;
+    private IDWriteTextFormat? _classicGearFormat;
+    private IDWriteTextFormat? _classicLabelFormat;
+    private IDWriteTextFormat? _classicLabel15Format;
+    private IDWriteTextFormat? _classicUnit15Format;
 
     /// <summary>
     /// 经典面板「增压」那一行的字符格宽度（构造期按实测填充）。
@@ -51,12 +52,12 @@ public sealed class HudScene : IDisposable
     /// 「+0.42」与「-0.35」宽度不同，右对齐时整串会左右挪（2026-11-26 用户要求不跳动）。
     /// </summary>
     private float[] _classicBoostCells = [];
-    private readonly IDWriteTextFormat? _tireLabelFormat;
-    private readonly IDWriteTextFormat? _tireTempFormat;
-    private readonly IDWriteTextFormat? _tirePctLeftFormat;
-    private readonly IDWriteTextFormat? _tirePctRightFormat;
-    private readonly IDWriteTextFormat? _hintTitleFormat;
-    private readonly IDWriteTextFormat? _hintSmallFormat;
+    private IDWriteTextFormat? _tireLabelFormat;
+    private IDWriteTextFormat? _tireTempFormat;
+    private IDWriteTextFormat? _tirePctLeftFormat;
+    private IDWriteTextFormat? _tirePctRightFormat;
+    private IDWriteTextFormat? _hintTitleFormat;
+    private IDWriteTextFormat? _hintSmallFormat;
     private Nfs19Scene? _nfs19Scene;
     private AltezzaScene? _altezzaScene;
     private EsScene? _esScene;
@@ -91,8 +92,31 @@ public sealed class HudScene : IDisposable
         new(0xB3 / 255f, 0x88 / 255f, 0xFF / 255f, 1f),
     ];
 
+    private static readonly string[] ClassicRowLabels = ["马力", "扭矩", "增压"];
+    private static readonly string[] ClassicRowUnits = ["千瓦", "牛米", "bar"];
+    private static readonly float[] ClassicRowY = [38f, 66f, 94f];
+    private static readonly Color4[] PedalColors =
+    [
+        new(0xB3 / 255f, 0x88 / 255f, 0xFF / 255f, 0.75f),
+        new(0x4F / 255f, 0xC3 / 255f, 0xF7 / 255f, 1f),
+        new(0xF4 / 255f, 0x43 / 255f, 0x36 / 255f, 1f),
+        new(0xFF / 255f, 0xEB / 255f, 0x3B / 255f, 1f),
+    ];
+    private static readonly string[] PedalLabels = ["离合", "油门", "刹车", "手刹"];
+    private static readonly Color4[] Rgb3Colors =
+    [
+        new(0x36 / 255f, 0xE2 / 255f, 0x7B / 255f, 1f),
+        new(1f, 0.69f, 0.13f, 1f),
+        new(1f, 0.29f, 0.24f, 1f),
+        new(1f, 0.29f, 0.24f, 1f),
+    ];
+    private static readonly string[] PerfLabels = ["帧率", "CPU", "内存", "GPU", "显存"];
+
     private readonly HudBrushCache _brushCache = new();
-    private HudTextLayoutCache _textLayoutCache = null!;
+    // 场景自有缓冲区：热路径原地复用，不在 HudScene 实例之间共享可变状态。
+    private readonly string[] _classicRowValues = new string[3];
+    private readonly string[] _perfValues = new string[5];
+    private HudTextLayoutCache? _textLayoutCache;
     private readonly GearTextFormatter _gearFormatter = new();
     private ShiftTreePanel? _shiftTreePanel;
     private GhostPanel? _ghostPanel;
@@ -102,10 +126,10 @@ public sealed class HudScene : IDisposable
     private bool _hasPacket;
     private bool _firstRenderLogged;
 
+    [SuppressMessage("Reliability", "CA2000",
+        Justification = "COM wrapper ownership transferred to this scene's fields and released by Dispose.")]
     public HudScene(float screenWidth, float screenHeight)
     {
-        _screenWidth = screenWidth;
-        _screenHeight = screenHeight;
         _viewportWidth = (int)screenWidth;
         _viewportHeight = (int)screenHeight;
 
@@ -164,7 +188,10 @@ public sealed class HudScene : IDisposable
             // 经典面板增压列的定槽：构造期按字体实测一次，之后每帧直接用。
             _classicBoostCells = HudDraw.BuildSignedCells(_dwrite, _classicValueFormat, HudDraw.BoostDecimals, 19f);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+            or SharpGenException
+            or System.IO.IOException
+            or ObjectDisposedException)
         {
             ForzaOverlay.Core.Logging.Diagnostics.Write("GPU 场景初始化失败: " + ex);
         }
@@ -201,8 +228,13 @@ public sealed class HudScene : IDisposable
                 return hashIndex >= 0 ? source[(hashIndex + 1)..] : source;
             }
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+            or System.IO.IOException
+            or ArgumentException
+            or NotSupportedException)
         {
+            // 字体文件缺失、格式不受支持或 WPF 字体服务不可用时，回退到默认字体。
+            // 这条路径只走 WPF 字体 API，不碰 DirectWrite，不需要 SharpGenException。
         }
 
         return null;
@@ -243,7 +275,11 @@ public sealed class HudScene : IDisposable
             using IDWriteFactory3 factory3 = factory.QueryInterface<IDWriteFactory3>();
             return factory3.CreateFontCollectionFromFontSet(fontSet);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+            or SharpGenException
+            or System.IO.IOException
+            or ArgumentException
+            or NotSupportedException)
         {
             ForzaOverlay.Core.Logging.Diagnostics.Write("内置字体加载失败: " + ex.Message);
             return null;
@@ -259,7 +295,7 @@ public sealed class HudScene : IDisposable
 
         IDWriteTextFormat format = collection is not null
             ? _dwrite.CreateTextFormat(family, collection, weight, style, FontStretch.Normal, size, "zh-CN")
-            : _dwrite.CreateTextFormat(family, null!, weight, style, FontStretch.Normal, size, "zh-CN");
+            : _dwrite.CreateTextFormat(family, null, weight, style, FontStretch.Normal, size, "zh-CN");
 
         format.TextAlignment = alignment;
         format.ParagraphAlignment = ParagraphAlignment.Center;
@@ -268,6 +304,16 @@ public sealed class HudScene : IDisposable
 
     public void Render(ID2D1RenderTarget target, double delta)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _deviceResourcesInvalidationRequested, 0) != 0)
+        {
+            ApplyDeviceResourcesInvalidation();
+        }
+
         AppSettings? settings = AppServices.CurrentSettings;
         if (settings is null)
         {
@@ -342,6 +388,7 @@ public sealed class HudScene : IDisposable
                 _hasPacket,
                 _shiftLearner,
                 EffectiveMaxRpm(),
+                _boostPresence.HasBoost,
                 viewportX,
                 viewportY,
                 viewportWidth,
@@ -390,6 +437,7 @@ public sealed class HudScene : IDisposable
                 _hasPacket,
                 _shiftLearner,
                 EffectiveMaxRpm(),
+                _boostPresence.HasBoost,
                 settings.EnableRedlineCalibration,
                 viewportX,
                 viewportY,
@@ -407,6 +455,7 @@ public sealed class HudScene : IDisposable
                 _hasPacket,
                 _shiftLearner,
                 EffectiveMaxRpm(),
+                _boostPresence.HasBoost,
                 settings.EnableRedlineCalibration,
                 viewportX,
                 viewportY,
@@ -441,6 +490,7 @@ public sealed class HudScene : IDisposable
                 _hasPacket,
                 _shiftLearner,
                 EffectiveMaxRpm(),
+                _boostPresence.HasBoost,
                 settings.EnableRedlineCalibration,
                 viewportX,
                 viewportY,
@@ -458,6 +508,7 @@ public sealed class HudScene : IDisposable
                 _hasPacket,
                 _shiftLearner,
                 EffectiveMaxRpm(),
+                _boostPresence.HasBoost,
                 settings.EnableRedlineCalibration,
                 viewportX,
                 viewportY,
@@ -491,6 +542,7 @@ public sealed class HudScene : IDisposable
                 _hasPacket,
                 _shiftLearner,
                 EffectiveMaxRpm(),
+                _boostPresence.HasBoost,
                 settings.EnableRedlineCalibration,
                 viewportX,
                 viewportY,
@@ -542,7 +594,7 @@ public sealed class HudScene : IDisposable
         ID2D1SolidColorBrush dimBrush = GetBrush(target, new Color4(1f, 1f, 1f, 0.52f));
         ID2D1SolidColorBrush trackBrush = GetBrush(target, new Color4(1f, 1f, 1f, 0.09f));
 
-        float ratio = packetRatio();
+        float ratio = PacketRatio();
 
         target.FillRectangle(new RawRectF(0f, 0f, panelWidth, 10f), trackBrush);
 
@@ -563,20 +615,20 @@ public sealed class HudScene : IDisposable
             target.FillRectangle(new RawRectF(0f, 0f, ratio * panelWidth, 10f), rpmBrush);
         }
 
-        string[] rowLabels = ["马力", "扭矩", "增压"];
-        string[] rowUnits = ["千瓦", "牛米", "bar"];
-        string[] rowValues =
-        [
-            _hasPacket ? Math.Max(0f, _packet.PowerKw).ToString("F0", CultureInfo.InvariantCulture) : "--",
-            _hasPacket ? HudDraw.Truncate(Math.Max(0f, _packet.TorqueNm), 1) : "--",
-            // 增压统一两位小数 + 符号（项目级标准见 HudDraw.BoostDecimals）
-            _hasPacket ? HudDraw.Signed(_packet.BoostBar, HudDraw.BoostDecimals) : "--",
-        ];
-        float[] rowY = [38f, 66f, 94f];
+        // 实例缓冲原地复用，保留原有读取/格式化顺序；字符串常量 "--" 由 CLR 共享，不分配新对象。
+        string[] rowValues = _classicRowValues;
+        rowValues[0] = _hasPacket ? Math.Max(0f, _packet.PowerKw).ToString("F0", CultureInfo.InvariantCulture) : "--";
+        rowValues[1] = _hasPacket ? HudDraw.Truncate(Math.Max(0f, _packet.TorqueNm), 1) : "--";
+        // 增压统一两位小数 + 符号（项目级标准见 HudDraw.BoostDecimals）
+        // 判为无增压车（自吸）时增压恒为 0.00 —— 游戏对自吸车填的是垃圾值
+        // （实测 −1.01 bar ≈ −14.65 psi，比绝对真空还深，物理上不成立）。
+        rowValues[2] = _hasPacket
+            ? HudDraw.Signed(_boostPresence.HasBoost ? _packet.BoostBar : 0f, HudDraw.BoostDecimals)
+            : "--";
 
         for (int i = 0; i < 3; i++)
         {
-            HudDraw.Text(target, rowLabels[i], _classicLabelFormat, dimBrush, 26f, rowY[i], 30f, 20f);
+            HudDraw.Text(target, ClassicRowLabels[i], _classicLabelFormat, dimBrush, 26f, ClassicRowY[i], 30f, 20f);
 
             if (i == 2 && _hasPacket)
             {
@@ -587,16 +639,16 @@ public sealed class HudScene : IDisposable
                     _classicValueFormat,
                     whiteBrush,
                     56f + 68f,
-                    rowY[i] - 2f + 12f,
+                    ClassicRowY[i] - 2f + 12f,
                     _classicBoostCells,
                     24f);
             }
             else
             {
-                HudDraw.Text(target, rowValues[i], _classicValueFormat, whiteBrush, 56f, rowY[i] - 2f, 68f, 24f);
+                HudDraw.Text(target, rowValues[i], _classicValueFormat, whiteBrush, 56f, ClassicRowY[i] - 2f, 68f, 24f);
             }
 
-            HudDraw.Text(target, rowUnits[i], _classicLabelFormat, dimBrush, 132f, rowY[i], 30f, 20f);
+            HudDraw.Text(target, ClassicRowUnits[i], _classicLabelFormat, dimBrush, 132f, ClassicRowY[i], 30f, 20f);
         }
 
         System.Drawing.RectangleF gearRect = new(184f, 30f, 90f, 100f);
@@ -619,40 +671,32 @@ public sealed class HudScene : IDisposable
         HudDraw.Text(target, speedText, _classicSpeedFormat, whiteBrush, 400f, 28f, 163f, 104f);
         HudDraw.Text(target, "km/h", _classicUnit15Format, dimBrush, 570f, 98f, 40f, 22f);
 
-        float[] pedalHeights =
-        [
-            _hasPacket ? (float)Math.Clamp(_packet.ClutchNormalized, 0f, 1f) * 77f : 0f,
-            _hasPacket ? (float)Math.Clamp(_packet.ThrottleNormalized, 0f, 1f) * 77f : 0f,
-            _hasPacket ? (float)Math.Clamp(_packet.BrakeNormalized, 0f, 1f) * 77f : 0f,
-            _hasPacket ? (float)Math.Clamp(_packet.HandBrakeNormalized, 0f, 1f) * 77f : 0f,
-        ];
-        Color4[] pedalColors =
-        [
-            new(0xB3 / 255f, 0x88 / 255f, 0xFF / 255f, 0.75f),
-            new(0x4F / 255f, 0xC3 / 255f, 0xF7 / 255f, 1f),
-            new(0xF4 / 255f, 0x43 / 255f, 0x36 / 255f, 1f),
-            new(0xFF / 255f, 0xEB / 255f, 0x3B / 255f, 1f),
-        ];
-        string[] pedalLabels = ["离合", "油门", "刹车", "手刹"];
-
         for (int i = 0; i < 4; i++)
         {
+            float height = _hasPacket
+                ? i switch
+                {
+                    0 => (float)Math.Clamp(_packet.ClutchNormalized, 0f, 1f) * 77f,
+                    1 => (float)Math.Clamp(_packet.ThrottleNormalized, 0f, 1f) * 77f,
+                    2 => (float)Math.Clamp(_packet.BrakeNormalized, 0f, 1f) * 77f,
+                    _ => (float)Math.Clamp(_packet.HandBrakeNormalized, 0f, 1f) * 77f,
+                }
+                : 0f;
             float column = 622f + i * 36f;
             float barX = column + 6f;
             target.FillRoundedRectangle(
                 new RoundedRectangle(new System.Drawing.RectangleF(barX, 29f, 18f, 77f), 5f, 5f),
                 trackBrush);
 
-            float height = pedalHeights[i];
             if (height > 0.5f)
             {
-                ID2D1SolidColorBrush pedalBrush = GetBrush(target, pedalColors[i]);
+                ID2D1SolidColorBrush pedalBrush = GetBrush(target, PedalColors[i]);
                 target.FillRoundedRectangle(
                     new RoundedRectangle(new System.Drawing.RectangleF(barX, 29f + 77f - height, 18f, height), 5f, 5f),
                     pedalBrush);
             }
 
-            HudDraw.Text(target, pedalLabels[i], _classicLabelFormat, dimBrush, column, 112f, 30f, 18f);
+            HudDraw.Text(target, PedalLabels[i], _classicLabelFormat, dimBrush, column, 112f, 30f, 18f);
         }
 
         target.Transform = Matrix3x2.Identity;
@@ -828,17 +872,6 @@ public sealed class HudScene : IDisposable
         }
     }
 
-    /// <summary>红区起点比例：开启红区校正时用学习值，否则沿用旧的固定阈值。</summary>
-    private float GetRedlineRatio(AppSettings settings)
-    {
-        if (!settings.EnableRedlineCalibration || !_hasPacket)
-        {
-            return 0.867f;
-        }
-
-        return (float)_shiftLearner.GetRedlineRatio(_packet);
-    }
-
     /// <summary>换挡提示：VTEC 模拟灯（10 颗横向灯）或 3 色圆灯；只画灯与文字，无背景/边框。</summary>
     private void DrawShiftHint(ID2D1RenderTarget target, AppSettings settings, int viewportX, int viewportY, int viewportWidth, int viewportHeight)
     {
@@ -908,21 +941,6 @@ public sealed class HudScene : IDisposable
 
         bool shiftOn = ratio >= shiftRatio;
 
-        Color4[] colors =
-        [
-            new(0x36 / 255f, 0xE2 / 255f, 0x7B / 255f, 1f),
-            new(1f, 0.69f, 0.13f, 1f),
-            new(1f, 0.29f, 0.24f, 1f),
-            new(1f, 0.29f, 0.24f, 1f),
-        ];
-        bool[] lit =
-        [
-            true,
-            ratio >= yellowRatio,
-            ratio >= redRatio,
-            shiftOn,
-        ];
-
         const float radius = 10f;
         const float gap = 9f;
         const float startX = 6.5f;
@@ -930,7 +948,14 @@ public sealed class HudScene : IDisposable
 
         for (int i = 0; i < 4; i++)
         {
-            ID2D1SolidColorBrush brush = lit[i] ? GetBrush(target, colors[i]) : off;
+            bool lit = i switch
+            {
+                0 => true,
+                1 => ratio >= yellowRatio,
+                2 => ratio >= redRatio,
+                _ => shiftOn,
+            };
+            ID2D1SolidColorBrush brush = lit ? GetBrush(target, Rgb3Colors[i]) : off;
             float x = startX + (i * ((radius * 2f) + gap)) + radius;
             target.FillEllipse(new Ellipse(new Vector2(x, y), radius, radius), brush);
         }
@@ -970,27 +995,25 @@ public sealed class HudScene : IDisposable
 
         DrawCachedText(target, "HUD渲染资源占用", _perfTitleFormat, titleBrush, 10f, 8f, 180f, 14f);
 
-        string[] labels = ["帧率", "CPU", "内存", "GPU", "显存"];
-        string[] values =
-        [
-            PerformanceMonitor.Fps.ToString("F0", CultureInfo.InvariantCulture),
-            PerformanceMonitor.CpuPercent.ToString("F1", CultureInfo.InvariantCulture) + "%",
-            PerformanceMonitor.MemoryMb.ToString("F0", CultureInfo.InvariantCulture) + "MB",
-            PerformanceMonitor.GpuPercent.ToString("F1", CultureInfo.InvariantCulture) + "%",
-            PerformanceMonitor.VramMb.ToString("F0", CultureInfo.InvariantCulture) + "MB",
-        ];
-        float[] ratios =
-        [
-            (float)(PerformanceMonitor.Fps / 60.0),
-            (float)(PerformanceMonitor.CpuPercent / 100.0),
-            (float)(PerformanceMonitor.MemoryMb / 512.0),
-            (float)(PerformanceMonitor.GpuPercent / 100.0),
-        ];
+        // 实例缓冲原地复用，保留逐项读取与格式化顺序，不再分配每帧数组。
+        string[] values = _perfValues;
+        values[0] = PerformanceMonitor.Fps.ToString("F0", CultureInfo.InvariantCulture);
+        values[1] = PerformanceMonitor.CpuPercent.ToString("F1", CultureInfo.InvariantCulture) + "%";
+        values[2] = PerformanceMonitor.MemoryMb.ToString("F0", CultureInfo.InvariantCulture) + "MB";
+        values[3] = PerformanceMonitor.GpuPercent.ToString("F1", CultureInfo.InvariantCulture) + "%";
+        values[4] = PerformanceMonitor.VramMb.ToString("F0", CultureInfo.InvariantCulture) + "MB";
 
-        for (int i = 0; i < labels.Length; i++)
+        for (int i = 0; i < PerfLabels.Length; i++)
         {
+            float ratio = i switch
+            {
+                0 => (float)(PerformanceMonitor.Fps / 60.0),
+                1 => (float)(PerformanceMonitor.CpuPercent / 100.0),
+                2 => (float)(PerformanceMonitor.MemoryMb / 512.0),
+                _ => (float)(PerformanceMonitor.GpuPercent / 100.0),
+            };
             float y = 28f + i * 18f;
-            DrawCachedText(target, labels[i], _perfLabelFormat, labelBrush, 10f, y, 30f, 14f);
+            DrawCachedText(target, PerfLabels[i], _perfLabelFormat, labelBrush, 10f, y, 30f, 14f);
             DrawCachedText(target, values[i], _perfValueFormat, valueBrush, 140f, y, 50f, 14f);
 
             if (i < PerfBarColors.Length)
@@ -999,7 +1022,7 @@ public sealed class HudScene : IDisposable
                 const float barWidth = 90f;
                 target.FillRectangle(new RawRectF(barLeft, y + 4f, barLeft + barWidth, y + 10f), trackBrush);
 
-                float fill = Math.Clamp(ratios[i], 0f, 1f) * barWidth;
+                float fill = Math.Clamp(ratio, 0f, 1f) * barWidth;
                 if (fill > 0.5f)
                 {
                     ID2D1SolidColorBrush barBrush = GetBrush(target, PerfBarColors[i]);
@@ -1031,7 +1054,7 @@ public sealed class HudScene : IDisposable
 
     private void DrawCachedText(ID2D1RenderTarget target, string text, IDWriteTextFormat? format, ID2D1Brush brush, float x, float y, float width, float height)
     {
-        _textLayoutCache.Draw(target, text, format, brush, x, y, width, height);
+        _textLayoutCache?.Draw(target, text, format, brush, x, y, width, height);
     }
 
     public bool PumpPacket()
@@ -1086,7 +1109,7 @@ public sealed class HudScene : IDisposable
     /// <para>
     /// `EngineMaxRpm` 是**车辆静态规格**，一辆车从进图到退出不会变小 —— 变小只可能是脏帧。
     /// 真正换车时 <see cref="ShiftPointLearner"/> 的档案键会变并重置自己的缓存，
-    /// 这里靠 <see cref="_maxRpm>"/> 在检测到档案键变化时清掉（见 <see cref="PumpPacket"/>）。
+    /// 这里靠 <see cref="_maxRpm"/> 在检测到档案键变化时清掉（见 <see cref="PumpPacket"/>）。
     /// </para>
     /// </summary>
     private float EffectiveMaxRpm()
@@ -1100,7 +1123,7 @@ public sealed class HudScene : IDisposable
         return _maxRpm > 1f ? _maxRpm : 8000f;
     }
 
-    private float packetRatio()
+    private float PacketRatio()
     {
         if (!_hasPacket)
         {
@@ -1111,40 +1134,110 @@ public sealed class HudScene : IDisposable
         return (float)Math.Clamp(_packet.CurrentEngineRpm / maxRpm, 0.0, 1.0);
     }
 
+    private void ApplyDeviceResourcesInvalidation()
+    {
+        _nfs19Scene?.InvalidateDeviceResources();
+        _altezzaScene?.InvalidateDeviceResources();
+        _esScene?.InvalidateDeviceResources();
+        _ringScene?.InvalidateDeviceResources();
+        _driftChainScene?.InvalidateDeviceResources();
+        _tokyoNeonScene?.InvalidateDeviceResources();
+        _rallyKingScene?.InvalidateDeviceResources();
+        _tougeJdmScene?.InvalidateDeviceResources();
+        _timeAttackScene?.InvalidateDeviceResources();
+        _gridArrayScene?.InvalidateDeviceResources();
+        _shiftTreePanel?.InvalidateDeviceResources();
+        _ghostPanel?.InvalidateDeviceResources();
+        _brushCache.Dispose();
+    }
+
+    internal void InvalidateDeviceResources()
+    {
+        if (Volatile.Read(ref _deviceResourcesInvalidationRequested) == 0)
+        {
+            Interlocked.Exchange(ref _deviceResourcesInvalidationRequested, 1);
+        }
+    }
 
     public void Dispose()
     {
-        _nfs19Scene?.Dispose();
-        _altezzaScene?.Dispose();
-        _esScene?.Dispose();
-        _ringScene?.Dispose();
-        _driftChainScene?.Dispose();
-        _tokyoNeonScene?.Dispose();
-        _rallyKingScene?.Dispose();
-        _tougeJdmScene?.Dispose();
-        _timeAttackScene?.Dispose();
-        _gridArrayScene?.Dispose();
-        _shiftTreePanel?.Dispose();
-        _ghostPanel?.Dispose();
-        _textLayoutCache.Dispose();
-        _brushCache.Dispose();
-        _perfTitleFormat?.Dispose();
-        _perfLabelFormat?.Dispose();
-        _perfValueFormat?.Dispose();
-        _classicValueFormat?.Dispose();
-        _classicRpmFormat?.Dispose();
-        _classicSpeedFormat?.Dispose();
-        _classicGearFormat?.Dispose();
-        _classicLabelFormat?.Dispose();
-        _classicLabel15Format?.Dispose();
-        _classicUnit15Format?.Dispose();
-        _tireLabelFormat?.Dispose();
-        _tireTempFormat?.Dispose();
-        _tirePctLeftFormat?.Dispose();
-        _tirePctRightFormat?.Dispose();
-        _hintTitleFormat?.Dispose();
-        _hintSmallFormat?.Dispose();
-        _customFonts?.Dispose();
-        _dwrite?.Dispose();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        try
+        {
+            _nfs19Scene?.Dispose();
+            _nfs19Scene = null;
+            _altezzaScene?.Dispose();
+            _altezzaScene = null;
+            _esScene?.Dispose();
+            _esScene = null;
+            _ringScene?.Dispose();
+            _ringScene = null;
+            _driftChainScene?.Dispose();
+            _driftChainScene = null;
+            _tokyoNeonScene?.Dispose();
+            _tokyoNeonScene = null;
+            _rallyKingScene?.Dispose();
+            _rallyKingScene = null;
+            _tougeJdmScene?.Dispose();
+            _tougeJdmScene = null;
+            _timeAttackScene?.Dispose();
+            _timeAttackScene = null;
+            _gridArrayScene?.Dispose();
+            _gridArrayScene = null;
+            _shiftTreePanel?.Dispose();
+            _shiftTreePanel = null;
+            _ghostPanel?.Dispose();
+            _ghostPanel = null;
+            _textLayoutCache?.Dispose();
+            _textLayoutCache = null;
+            _brushCache.Dispose();
+            _perfTitleFormat?.Dispose();
+            _perfTitleFormat = null;
+            _perfLabelFormat?.Dispose();
+            _perfLabelFormat = null;
+            _perfValueFormat?.Dispose();
+            _perfValueFormat = null;
+            _classicValueFormat?.Dispose();
+            _classicValueFormat = null;
+            _classicRpmFormat?.Dispose();
+            _classicRpmFormat = null;
+            _classicSpeedFormat?.Dispose();
+            _classicSpeedFormat = null;
+            _classicGearFormat?.Dispose();
+            _classicGearFormat = null;
+            _classicLabelFormat?.Dispose();
+            _classicLabelFormat = null;
+            _classicLabel15Format?.Dispose();
+            _classicLabel15Format = null;
+            _classicUnit15Format?.Dispose();
+            _classicUnit15Format = null;
+            _tireLabelFormat?.Dispose();
+            _tireLabelFormat = null;
+            _tireTempFormat?.Dispose();
+            _tireTempFormat = null;
+            _tirePctLeftFormat?.Dispose();
+            _tirePctLeftFormat = null;
+            _tirePctRightFormat?.Dispose();
+            _tirePctRightFormat = null;
+            _hintTitleFormat?.Dispose();
+            _hintTitleFormat = null;
+            _hintSmallFormat?.Dispose();
+            _hintSmallFormat = null;
+            _customFonts?.Dispose();
+            _dwrite?.Dispose();
+            _shiftLearner.Dispose();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+            or SharpGenException
+            or System.IO.IOException
+            or ObjectDisposedException)
+        {
+            ForzaOverlay.Core.Logging.Diagnostics.Write("GPU 场景释放失败: " + ex);
+        }
     }
 }

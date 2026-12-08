@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Forms;
 
 namespace ForzaOverlay.Tools.Verify;
@@ -100,7 +101,8 @@ internal sealed class FakeGameWindow : IDisposable
             ForceForeground(hwnd);
             return WaitUntilForeground(hwnd);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+            or System.Runtime.InteropServices.ExternalException)
         {
             _error = ex.Message;
             return false;
@@ -209,7 +211,8 @@ internal sealed class FakeGameWindow : IDisposable
             {
                 form.Invoke(() => form.Close());
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                or System.Runtime.InteropServices.ExternalException)
             {
                 // 线程可能已退出，忽略。
             }
@@ -245,7 +248,9 @@ internal sealed class FakeGameWindow : IDisposable
 
             Application.Run(form);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.ExternalException
+            or ArgumentException or NotSupportedException)
         {
             _error = ex.Message;
         }

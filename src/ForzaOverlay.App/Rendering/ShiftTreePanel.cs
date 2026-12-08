@@ -404,6 +404,19 @@ internal sealed class ShiftTreePanel : IDisposable
         HudDraw.CenteredText(target, gear, _gearFormat, whiteBrush, BaseWidth / 2f, ArcCenterY, 300f, 160f);
     }
 
+    /// <summary>
+    /// 释放并清空绑定 Direct2D 设备的圆弧几何缓存；重复调用安全。
+    /// </summary>
+    internal void InvalidateDeviceResources()
+    {
+        foreach (ID2D1PathGeometry geometry in _arcCache.Values)
+        {
+            geometry.Dispose();
+        }
+
+        _arcCache.Clear();
+    }
+
     public void Dispose()
     {
         foreach (ID2D1PathGeometry geometry in _arcCache.Values)

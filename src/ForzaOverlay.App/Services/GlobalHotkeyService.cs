@@ -22,8 +22,13 @@ public static class GlobalHotkeyService
             HotkeyManager.Current.AddOrReplace(ToggleHudHotkeyName, key, modifiers, OnToggleHud);
             return true;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException
+            or HotkeyAlreadyRegisteredException
+            or System.Runtime.InteropServices.ExternalException)
         {
+            // HotkeyAlreadyRegisteredException 直接继承 Exception（既不是 COMException
+            // 也不是 InvalidOperationException），热键被别的程序占用时只认这一条。
+            // 漏掉它 = 抢不到热键就冒泡到 OnStartup，程序启动即退。
             return false;
         }
     }
@@ -34,7 +39,9 @@ public static class GlobalHotkeyService
         {
             HotkeyManager.Current.Remove(ToggleHudHotkeyName);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException
+            or HotkeyAlreadyRegisteredException
+            or System.Runtime.InteropServices.ExternalException)
         {
         }
     }

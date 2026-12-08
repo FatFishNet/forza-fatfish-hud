@@ -12,19 +12,19 @@ namespace ForzaOverlay.App.Rendering;
 
 /// <summary>
 /// 东京霓虹（FH6 风格）单表渲染器：青外环 + 品红转速弧 + 中央大档位/车速 + 盘内城市剪影。
-/// 几何来自原型 <c>temp/东京霓虹.html</c>（同批 6 款里的第 6 款）。
+/// 几何来自原型 temp/东京霓虹.html（同批 6 款里的第 6 款）。
 /// <para>
 /// 原型画布 380×380、圆心 (190,176)、R=146。盘面直径 292，
-/// 按项目惯例四边各加 5px 后对外基准取 <b>302×302</b>（正方形），
+/// 按项目惯例四边各加 5px 后对外基准取 302×302（正方形），
 /// 内部坐标仍是原型原值，靠 <see cref="ShiftX"/> / <see cref="ShiftY"/> 平移吸收。
 /// </para>
 /// <para>
-/// 角度制跟咬地鲨 / ES / 极简弧环 / 漂移锁链同系：<c>0° = 正右</c>、y 轴向下，
-/// <see cref="PointOn"/> 用 <c>cos/sin</c>。不要和仿NFS19 / SHIFT TREE 的「0° 正上」混用。
+/// 角度制跟咬地鲨 / ES / 极简弧环 / 漂移锁链同系：0° = 正右、y 轴向下，
+/// <see cref="PointOn"/> 用 cos/sin。不要和仿NFS19 / SHIFT TREE 的「0° 正上」混用。
 /// </para>
 /// <para>
-/// 配色是 <see cref="Ui.RpmColorScale"/> 的**第六个例外**：原型规定非红区品红 <c>#ff2d95</c>、
-/// 进红区后**整段换淡黄</c> <c>#ffe9a8</c>，不是渐变也不是三段式。
+/// 配色是 Ui.RpmColorScale 的**第六个例外**：原型规定非红区品红 #ff2d95、
+/// 进红区后**整段换淡黄 #ffe9a8，不是渐变也不是三段式。
 /// </para>
 /// </summary>
 internal sealed class TokyoNeonScene : IDisposable
@@ -213,14 +213,15 @@ internal sealed class TokyoNeonScene : IDisposable
     private readonly string _family;
     private readonly string _gearFamily;
 
-    private readonly IDWriteTextFormat? _tickNumFormat;
-    private readonly IDWriteTextFormat? _rpmLabelFormat;
-    private readonly IDWriteTextFormat? _horizonFormat;
-    private readonly IDWriteTextFormat? _gearNumberFormat;
-    private readonly IDWriteTextFormat? _speedFormat;
-    private readonly IDWriteTextFormat? _kmhFormat;
+    private IDWriteTextFormat? _tickNumFormat;
+    private IDWriteTextFormat? _rpmLabelFormat;
+    private IDWriteTextFormat? _horizonFormat;
+    private IDWriteTextFormat? _gearNumberFormat;
+    private IDWriteTextFormat? _speedFormat;
+    private IDWriteTextFormat? _kmhFormat;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearText = new(neutralIsN: true, initialGear: 0);
 
     /// <summary>
     /// 城市剪影布局，构造期算一次。
@@ -235,40 +236,15 @@ internal sealed class TokyoNeonScene : IDisposable
     {
         _dwrite = dwrite;
         _fonts = customFonts;
-        _family = FindFamilyName(customFonts) ?? "Rajdhani";
+        _family = HudDraw.ResolveFamilyName(customFonts, HudDraw.NumberFontCandidates) ?? "Rajdhani";
 
         // 档位大字必须用 Orbitron —— 设计稿写的是 <c>font: "Orbitron"</c>，
         // 用 Rajdhani 画出来字形偏窄、没有那种科技感（实测对比图能直接看出区别）。
-        _gearFamily = FindOrbitronFamily(customFonts) ?? _family;
+        string[] gearCandidates = ["Orbitron", "Orbitron Bold", "Orbitron-Bold"];
+        _gearFamily = HudDraw.ResolveFamilyName(customFonts, gearCandidates) ?? _family;
 
-        _tickNumFormat = CreateFormat(TickNumSize, FontWeight.Bold, _family);
-        _rpmLabelFormat = CreateFormat(RpmLabelSize, FontWeight.SemiBold, _family);
-        _horizonFormat = CreateFormat(HorizonLabelSize, FontWeight.SemiBold, _family);
-        _gearNumberFormat = CreateFormat(GearNumberSize, FontWeight.Bold, _gearFamily);
-        _speedFormat = CreateFormat(SpeedSize, FontWeight.Bold, _family);
-        _kmhFormat = CreateFormat(KmhSize, FontWeight.Bold, _family);
-
+        EnsureTextFormats();
         _skyline = BuildSkyline();
-    }
-
-    /// <summary>档位大字专用字体族（Orbitron）。找不到时退回 Rajdhani。</summary>
-    private static string? FindOrbitronFamily(IDWriteFontCollection? collection)
-    {
-        if (collection is null)
-        {
-            return null;
-        }
-
-        string[] candidates = ["Orbitron", "Orbitron Bold", "Orbitron-Bold"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -282,7 +258,7 @@ internal sealed class TokyoNeonScene : IDisposable
         }
 
         IDWriteTextFormat format = _dwrite.CreateTextFormat(
-            family, null!, weight, FontStyle.Normal, FontStretch.Normal, size, "zh-CN");
+            family, _fonts, weight, FontStyle.Normal, FontStretch.Normal, size, "zh-CN");
 
         format.TextAlignment = TextAlignment.Center;
         format.ParagraphAlignment = ParagraphAlignment.Center;
@@ -290,24 +266,38 @@ internal sealed class TokyoNeonScene : IDisposable
         return format;
     }
 
-    /// <summary>在内置字体集合里找 Rajdhani；名字可能带字重后缀。</summary>
-    private static string? FindFamilyName(IDWriteFontCollection? collection)
+    private void EnsureTextFormats()
     {
-        if (collection is null)
-        {
-            return null;
-        }
+        _tickNumFormat ??= CreateFormat(TickNumSize, FontWeight.Bold, _family);
+        _rpmLabelFormat ??= CreateFormat(RpmLabelSize, FontWeight.SemiBold, _family);
+        _horizonFormat ??= CreateFormat(HorizonLabelSize, FontWeight.SemiBold, _family);
+        _gearNumberFormat ??= CreateFormat(GearNumberSize, FontWeight.Bold, _gearFamily);
+        _speedFormat ??= CreateFormat(SpeedSize, FontWeight.Bold, _family);
+        _kmhFormat ??= CreateFormat(KmhSize, FontWeight.Bold, _family);
+    }
 
-        string[] candidates = ["Rajdhani", "Rajdhani SemiBold", "Rajdhani-SemiBold"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
+    /// <summary>设备资源失效时释放并置空所有与渲染目标绑定的资源；稳定档位与字体集合保留。</summary>
+    internal void InvalidateDeviceResources()
+    {
+        _brushes.Dispose();
+        _glowBrush?.Dispose();
+        _glowBrush = null;
+        _roundStroke?.Dispose();
+        _roundStroke = null;
+        _flatStroke?.Dispose();
+        _flatStroke = null;
+        _tickNumFormat?.Dispose();
+        _tickNumFormat = null;
+        _rpmLabelFormat?.Dispose();
+        _rpmLabelFormat = null;
+        _horizonFormat?.Dispose();
+        _horizonFormat = null;
+        _gearNumberFormat?.Dispose();
+        _gearNumberFormat = null;
+        _speedFormat?.Dispose();
+        _speedFormat = null;
+        _kmhFormat?.Dispose();
+        _kmhFormat = null;
     }
 
     /// <summary>
@@ -368,13 +358,17 @@ internal sealed class TokyoNeonScene : IDisposable
         int viewportHeight,
         double deltaSeconds)
     {
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.26f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRatio = ResolveRedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = spanRpm > 1f
+            ? HudDraw.RedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline)
+            : 0.75f;
 
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
 
@@ -393,42 +387,6 @@ internal sealed class TokyoNeonScene : IDisposable
         DrawGearAndSpeed(target, packet, hasPacket);
 
         target.Transform = caller;
-    }
-
-    /// <summary>
-    /// 转速量程：按千转向上取整（7500→8 千转），夹在 4~16 之间。
-    /// 原型写死 9000，接遥测必须自适应 —— 与 ES / 咬地鲨 / 极简弧环 / 漂移锁链 各自维护一份。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    /// <summary>
-    /// 红区起点比例（**占表盘量程 spanRpm**，可直接当弧比例用）。
-    /// <para>
-    /// learner 返回的是「占 maxRpm」的比例，必须先乘 maxRpm 换成真实转速，再除以表盘量程 spanRpm。
-    /// 两个分母不同（9500 转车的 spanRpm 是 10000），直接拿返回值当弧比例会把红区抬高约 4.3pp。
-    /// 照抄 <see cref="AltezzaScene"/> 的写法，不要自己再推一遍。
-    /// </para>
-    /// </summary>
-    private static float ResolveRedlineRatio(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
-        {
-            return 0.75f;
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm) / spanRpm;
     }
 
     /// <summary>换挡闪光推进：档位变化时置 1，之后按原型速率衰减。</summary>
@@ -585,8 +543,8 @@ internal sealed class TokyoNeonScene : IDisposable
         {
             GradientStop[] stops =
             [
-                new() { Position = 0f, Color = WithAlpha(FloorGlowInner, FloorGlowInner.A * BackdropAlpha) },
-                new() { Position = 0.55f, Color = WithAlpha(FloorGlowMid, FloorGlowMid.A * BackdropAlpha) },
+                new() { Position = 0f, Color = HudDraw.WithAlpha(FloorGlowInner, FloorGlowInner.A * BackdropAlpha) },
+                new() { Position = 0.55f, Color = HudDraw.WithAlpha(FloorGlowMid, FloorGlowMid.A * BackdropAlpha) },
                 new() { Position = 1f, Color = FloorGlowOuter },
             ];
 
@@ -632,7 +590,7 @@ internal sealed class TokyoNeonScene : IDisposable
     {
         _ringPhase += (float)deltaSeconds * 7f;
         float flick = 0.8f + (0.2f * MathF.Sin(_ringPhase));
-        Color4 color = WithAlpha(RingCyan, RingCyan.A * flick);
+        Color4 color = HudDraw.WithAlpha(RingCyan, RingCyan.A * flick);
 
         target.DrawEllipse(
             new Ellipse(new Vector2(Cx, Cy), DialR, DialR),
@@ -764,11 +722,11 @@ internal sealed class TokyoNeonScene : IDisposable
     {
         DrawCenteredText(
             target, _rpmLabelFormat, "×1000 r/min",
-            Cx, Cy + RpmLabelDy, WithAlpha(LabelCyan, 0.5f));
+            Cx, Cy + RpmLabelDy, HudDraw.WithAlpha(LabelCyan, 0.5f));
 
         DrawCenteredText(
             target, _horizonFormat, "ホライズン・東京",
-            Cx, Cy + HorizonLabelDy, WithAlpha(LabelCyan, 0.75f));
+            Cx, Cy + HorizonLabelDy, HudDraw.WithAlpha(LabelCyan, 0.75f));
     }
 
     /// <summary>
@@ -776,7 +734,7 @@ internal sealed class TokyoNeonScene : IDisposable
     /// </summary>
     private void DrawGearAndSpeed(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
     {
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearText.Format(packet.GearNumber) : "N";
         string speedText = hasPacket
             ? ((int)MathF.Round(packet.SpeedKmh)).ToString(CultureInfo.InvariantCulture)
             : "0";
@@ -796,7 +754,7 @@ internal sealed class TokyoNeonScene : IDisposable
         {
             float offset = layer * GlowStepPx;
             float alpha = GlowBaseAlpha / layer;
-            Color4 glow = WithAlpha(GearGlowCyan, alpha);
+            Color4 glow = HudDraw.WithAlpha(GearGlowCyan, alpha);
 
             DrawCenteredText(target, _gearNumberFormat, gearText, Cx - offset, gearY, glow);
             DrawCenteredText(target, _gearNumberFormat, gearText, Cx + offset, gearY, glow);
@@ -807,7 +765,7 @@ internal sealed class TokyoNeonScene : IDisposable
         DrawCenteredText(target, _gearNumberFormat, gearText, Cx, gearY, GearWhite);
 
         DrawCenteredText(target, _speedFormat, speedText, Cx, Cy + SpeedDy, SpeedCyan);
-        DrawCenteredText(target, _kmhFormat, "km/h", Cx, Cy + KmhDy, WithAlpha(LabelCyan, 0.6f));
+        DrawCenteredText(target, _kmhFormat, "km/h", Cx, Cy + KmhDy, HudDraw.WithAlpha(LabelCyan, 0.6f));
     }
 
     /// <summary>档位辉光层数。3 层够看出光晕，再多笔画会糊。</summary>
@@ -822,40 +780,7 @@ internal sealed class TokyoNeonScene : IDisposable
     /// <summary>档位辉光色（原型 <c>gc: "#00e5ff"</c>）。</summary>
     private static readonly Color4 GearGlowCyan = new(0x00 / 255f, 0xE5 / 255f, 0xFF / 255f, 1f);
 
-    /// <summary>
-    /// 档位文本。-1→R、0→N、1..10 原样、11 是换挡瞬间保持上一帧。
-    /// <para>
-    /// ⚠️ **末尾必须回写 <see cref="_stableGearText"/>**（照抄 <see cref="DriftChainScene"/> 的写法）。
-    /// 漏了这行的话 "11" 永远取初值 "N" —— 编译零错误，但换挡时档位会闪成 N。
-    /// </para>
-    /// </summary>
-    private string FormatGear(int gear)
-    {
-        string text = gear switch
-        {
-            11 => _stableGearText,
-            < 0 => "R",
-            0 => "N",
-            <= 10 => gear.ToString(CultureInfo.InvariantCulture),
-            _ => _stableGearText,
-        };
-
-        _stableGearText = text;
-        return text;
-    }
-
-    private string _stableGearText = "N";
-
     // ── 绘制原语 ──────────────────────────────────────────────────────────
-
-    /// <summary>角度制与其它单表同系：0° = 正右，y 轴向下，用 cos/sin。</summary>
-    private static Vector2 PointOn(float radius, float angleDeg)
-    {
-        float rad = angleDeg * (MathF.PI / 180f);
-        return new Vector2(
-            Cx + (MathF.Cos(rad) * radius),
-            Cy + (MathF.Sin(rad) * radius));
-    }
 
     private void DrawArc(
         ID2D1RenderTarget target,
@@ -871,20 +796,29 @@ internal sealed class TokyoNeonScene : IDisposable
             return;
         }
 
-        using ID2D1PathGeometry geometry = BuildArcGeometry(target.Factory, radius, fromDeg, toDeg);
+        using ID2D1PathGeometry geometry = BuildAbsoluteArcGeometry(target.Factory, Cx, Cy, radius, fromDeg, toDeg);
         target.DrawGeometry(geometry, GetBrush(target, color), width, stroke);
     }
 
-    private static ID2D1PathGeometry BuildArcGeometry(
+    /// <summary>本场景旧实现用 float 三角函数；保留它，避免刻度/数字与绝对弧端点错位。</summary>
+    private static Vector2 PointOn(float radius, float angleDeg)
+    {
+        float rad = angleDeg * (MathF.PI / 180f);
+        return new Vector2(
+            Cx + (MathF.Cos(rad) * radius),
+            Cy + (MathF.Sin(rad) * radius));
+    }
+
+    private static ID2D1PathGeometry BuildAbsoluteArcGeometry(
         ID2D1Factory factory,
+        float cx,
+        float cy,
         float radius,
         float fromDeg,
         float toDeg)
     {
         bool clockwise = toDeg >= fromDeg;
         float span = Math.Abs(toDeg - fromDeg);
-        SweepDirection direction = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise;
-
         Vector2 start = PointOn(radius, fromDeg);
         Vector2 end = PointOn(radius, toDeg);
 
@@ -895,9 +829,9 @@ internal sealed class TokyoNeonScene : IDisposable
             sink.AddArc(new ArcSegment
             {
                 Point = end,
-                Size = new Vortice.Mathematics.Size(radius, radius),
+                Size = new Size(radius, radius),
                 RotationAngle = 0f,
-                SweepDirection = direction,
+                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
                 ArcSize = span > 180f ? ArcSize.Large : ArcSize.Small,
             });
             sink.EndFigure(FigureEnd.Open);
@@ -933,18 +867,6 @@ internal sealed class TokyoNeonScene : IDisposable
         //    项目里其余场景（HudScene）用的都是 `RawRectF`，语义明确，照抄即可。
         target.FillRectangle(
             new RawRectF(x, y, x + w, y + h),
-            GetBrush(target, color));
-    }
-
-    private void DrawFilledCircle(
-        ID2D1RenderTarget target,
-        float cx,
-        float cy,
-        float radius,
-        Color4 color)
-    {
-        target.FillEllipse(
-            new Ellipse(new Vector2(cx, cy), radius, radius),
             GetBrush(target, color));
     }
 
@@ -993,23 +915,9 @@ internal sealed class TokyoNeonScene : IDisposable
     /// </summary>
     private const float TextBaselineFixRatio = 0.05f;
 
-    /// <summary>画刷缓存。**不要用 using 包住** —— 返回的是缓存对象，包住会在帧末 Dispose。</summary>
+    /// <summary>画刷缓存；返回对象不可 using，设备失效时统一释放。</summary>
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (_brushes.TryGetValue(key, out ID2D1SolidColorBrush? cached))
-        {
-            return cached;
-        }
-
-        ID2D1SolidColorBrush brush = target.CreateSolidColorBrush(color);
-        _brushes[key] = brush;
-        return brush;
-    }
+        => _brushes.Get(target, color);
 
     private ID2D1StrokeStyle? _roundStroke;
     private ID2D1StrokeStyle? _flatStroke;
@@ -1028,28 +936,8 @@ internal sealed class TokyoNeonScene : IDisposable
         return _flatStroke;
     }
 
-    private static Color4 WithAlpha(Color4 color, float alpha)
-    {
-        return new Color4(color.R, color.G, color.B, Math.Clamp(alpha, 0f, 1f));
-    }
-
     public void Dispose()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
-        {
-            brush.Dispose();
-        }
-
-        _brushes.Clear();
-
-        _roundStroke?.Dispose();
-        _flatStroke?.Dispose();
-
-        _tickNumFormat?.Dispose();
-        _rpmLabelFormat?.Dispose();
-        _horizonFormat?.Dispose();
-        _gearNumberFormat?.Dispose();
-        _speedFormat?.Dispose();
-        _kmhFormat?.Dispose();
+        InvalidateDeviceResources();
     }
 }

@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Threading.Tasks;
 using System.Windows.Threading;
 using ForzaOverlay.App.Rendering;
 using ForzaOverlay.App.Services;
@@ -14,8 +13,6 @@ using ForzaOverlay.Core.Logging;
 using ForzaOverlay.Core.Monitoring;
 using ForzaOverlay.Core.State;
 using ForzaOverlay.Core.Telemetry;
-using Vortice.Direct2D1;
-using Vortice.Mathematics;
 
 namespace ForzaOverlay.App;
 
@@ -92,8 +89,13 @@ public partial class App : Application
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
-        catch (Exception)
+        catch (InvalidOperationException ex)
         {
+            Diagnostics.WriteException("显示 UI 未处理异常提示失败", ex);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            Diagnostics.WriteException("显示 UI 未处理异常提示失败", ex);
         }
 
         Shutdown();
@@ -140,7 +142,12 @@ public partial class App : Application
             Diagnostics.Write("[权限] 正在以管理员身份重启");
             using Process? started = Process.Start(startInfo);
         }
-        catch (Exception exception)
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            Diagnostics.WriteException("以管理员身份重启失败", exception);
+            return;
+        }
+        catch (InvalidOperationException exception)
         {
             Diagnostics.WriteException("以管理员身份重启失败", exception);
             return;
@@ -171,8 +178,13 @@ public partial class App : Application
                 _ = SetForegroundWindow(handle);
                 return;
             }
-            catch (Exception)
+            catch (InvalidOperationException ex)
             {
+                Diagnostics.WriteException("激活现有窗口失败", ex);
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                Diagnostics.WriteException("激活现有窗口失败", ex);
             }
             finally
             {
@@ -214,6 +226,7 @@ public partial class App : Application
             (float)SystemParameters.PrimaryScreenWidth,
             (float)SystemParameters.PrimaryScreenHeight);
         _gpuOverlay.Render += _gpuScene.Render;
+        _gpuOverlay.DeviceResourcesReleased += _gpuScene.InvalidateDeviceResources;
 
         if (_gpuOverlay.Start())
         {
@@ -271,13 +284,23 @@ public partial class App : Application
         {
             _gpuOverlay.IdleTick -= PumpGpuPacket;
             _gpuOverlay.HasNewPacket -= _gpuScene.PumpPacket;
+            _gpuOverlay.DeviceResourcesReleased -= _gpuScene.InvalidateDeviceResources;
         }
 
         TelemetryStateManager.Instance.IsTelemetryEnabledChanged -= OnGpuTelemetryEnabledChanged;
         _gpuVisibilityTimer?.Stop();
         _gpuVisibilityTimer = null;
-        _gpuScene?.Dispose();
+
+        // 先停止覆盖层线程并等待 Join；Join 超时则保留场景，避免渲染线程访问已释放资源。
         _gpuOverlay?.Dispose();
+        if (_gpuOverlay?.IsDisposedSafely == true)
+        {
+            _gpuScene?.Dispose();
+        }
+        else
+        {
+            Diagnostics.Write("GPU 覆盖层未安全退出，保留场景资源以免渲染线程 use-after-free");
+        }
         if (_gameProcessMonitor is not null)
         {
             _gameProcessMonitor.GameWindowHandleChanged -= OnGameWindowHandleChanged;
@@ -286,6 +309,7 @@ public partial class App : Application
         GlobalHotkeyService.ToggleHudRequested -= OnToggleHudRequested;
         GlobalHotkeyService.Clear();
         AppServices.ClearShiftLearningAction = null;
+        OverspeedSoundPlayer.Shared = null;
         _overspeedSound?.Dispose();
         _overspeedSound = null;
         PerfRecorder.Shutdown();

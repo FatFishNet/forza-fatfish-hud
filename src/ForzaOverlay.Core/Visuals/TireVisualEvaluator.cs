@@ -2,9 +2,9 @@ namespace ForzaOverlay.Core.Visuals;
 
 public enum TireGripEffect
 {
-    None,
-    Warning,
-    Critical,
+    None = 0,
+    Warning = 1,
+    Critical = 2,
 }
 
 public readonly record struct TireColor(byte A, byte R, byte G, byte B);
@@ -40,7 +40,7 @@ public static class TireVisualEvaluator
         double slip = Math.Abs((double)combinedSlip);
 
         TireColor tempColor = GetTemperatureColor(temp);
-        double severity = Clamp01((slip - (LoseControlSlip - SlipBuffer)) / (2 * SlipBuffer));
+        double severity = Math.Clamp((slip - (LoseControlSlip - SlipBuffer)) / (2 * SlipBuffer), 0, 1);
         TireColor baseColor = LerpColor(tempColor, CriticalColor, severity);
 
         (TireColor border, TireGripEffect effect, double flashIntensity) = GetSlipEffect(slip);
@@ -112,7 +112,7 @@ public static class TireVisualEvaluator
             return (WarningBorderColor, TireGripEffect.Warning, 0.0);
         }
 
-        double transition = Clamp01((slip - critStart) / (2 * SlipBuffer));
+        double transition = Math.Clamp((slip - critStart) / (2 * SlipBuffer), 0, 1);
         TireColor border = LerpColor(WarningBorderColor, CriticalColor, transition);
 
         if (slip < LoseControlSlip)
@@ -125,21 +125,11 @@ public static class TireVisualEvaluator
 
     private static TireColor LerpColor(TireColor from, TireColor to, double t)
     {
-        t = Clamp01(t);
+        t = Math.Clamp(t, 0, 1);
         return new TireColor(
             (byte)Math.Round(from.A + (to.A - from.A) * t),
             (byte)Math.Round(from.R + (to.R - from.R) * t),
             (byte)Math.Round(from.G + (to.G - from.G) * t),
             (byte)Math.Round(from.B + (to.B - from.B) * t));
-    }
-
-    private static double Clamp01(double value)
-    {
-        if (value < 0)
-        {
-            return 0;
-        }
-
-        return value > 1 ? 1 : value;
     }
 }

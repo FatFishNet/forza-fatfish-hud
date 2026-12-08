@@ -19,18 +19,22 @@ public sealed class GameProcessMonitor : IDisposable
     private const int HandleRetryDelayMs = 200;
 
     private readonly TelemetryStateManager _stateManager;
+    private readonly SynchronizationContext? _callerContext;
     private readonly object _startGate = new();
     private Timer? _timer;
     private int _polling;
-    private bool _wasGameRunningLastCheck;
-    private IntPtr _gameWindowHandle;
-    private ForzaGameKind _gameKind;
+    private volatile bool _wasGameRunningLastCheck;
+    private volatile IntPtr _gameWindowHandle;
+    private volatile ForzaGameKind _gameKind;
+    private volatile bool _disposed;
+    private int _dispatcherSequence;
 
     public event Action<IntPtr, ForzaGameKind>? GameWindowHandleChanged;
 
     public GameProcessMonitor(TelemetryStateManager? stateManager = null)
     {
         _stateManager = stateManager ?? TelemetryStateManager.Instance;
+        _callerContext = SynchronizationContext.Current;
     }
 
     public IntPtr GameWindowHandle => _gameWindowHandle;
@@ -49,6 +53,7 @@ public sealed class GameProcessMonitor : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         Timer? timer;
         lock (_startGate)
         {
@@ -58,9 +63,9 @@ public sealed class GameProcessMonitor : IDisposable
         timer?.Dispose();
     }
 
-    private void OnPoll(object? state)
+    private async void OnPoll(object? state)
     {
-        if (Interlocked.Exchange(ref _polling, 1) == 1)
+        if (_disposed || Interlocked.Exchange(ref _polling, 1) == 1)
         {
             return;
         }
@@ -68,7 +73,11 @@ public sealed class GameProcessMonitor : IDisposable
         long pollStart = Stopwatch.GetTimestamp();
         try
         {
-            bool isGameRunning = CheckGameRunning();
+            (IntPtr gameHandle, ForzaGameKind gameKind, bool isGameRunning) = await CaptureGameWindowAsync();
+            if (_disposed)
+            {
+                return;
+            }
 
             if (isGameRunning && !_wasGameRunningLastCheck)
             {
@@ -81,11 +90,12 @@ public sealed class GameProcessMonitor : IDisposable
 
             _wasGameRunningLastCheck = isGameRunning;
 
-            RefreshGameWindowHandle(isGameRunning);
+            await RefreshGameWindowHandleAsync(gameHandle, gameKind);
             Diagnostics.Write($"扫描: 运行中={isGameRunning} 类型={_gameKind}");
         }
-        catch (Exception)
+        catch (Exception ex) when (IsProcessQueryFailure(ex))
         {
+            Diagnostics.WriteException("进程扫描失败", ex);
         }
         finally
         {
@@ -94,37 +104,81 @@ public sealed class GameProcessMonitor : IDisposable
         }
     }
 
-    private void RefreshGameWindowHandle(bool isGameRunning)
+    private async Task RefreshGameWindowHandleAsync(IntPtr handle, ForzaGameKind kind)
     {
-        (IntPtr handle, ForzaGameKind kind) = isGameRunning
-            ? CaptureGameWindow()
-            : (IntPtr.Zero, ForzaGameKind.None);
-
-        if (handle == _gameWindowHandle && kind == _gameKind)
+        if (_disposed || (handle == _gameWindowHandle && kind == _gameKind))
         {
             return;
         }
 
         _gameWindowHandle = handle;
         _gameKind = kind;
-        GameWindowHandleChanged?.Invoke(handle, kind);
+        await DispatchGameWindowHandleChangedAsync(handle, kind);
     }
 
-    private static (IntPtr Handle, ForzaGameKind Kind) CaptureGameWindow()
+    private async Task DispatchGameWindowHandleChangedAsync(IntPtr handle, ForzaGameKind kind)
+    {
+        Action<IntPtr, ForzaGameKind>? handlers = GameWindowHandleChanged;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        int sequence = Interlocked.Increment(ref _dispatcherSequence);
+        if (_callerContext is not null && SynchronizationContext.Current != _callerContext)
+        {
+            _callerContext.Post(_ =>
+            {
+                if (_disposed || Volatile.Read(ref _dispatcherSequence) != sequence)
+                {
+                    return;
+                }
+
+                InvokeGameWindowHandleChanged(handle, kind);
+            }, null);
+
+            await Task.CompletedTask;
+            return;
+        }
+
+        InvokeGameWindowHandleChanged(handle, kind);
+        await Task.CompletedTask;
+    }
+
+    private void InvokeGameWindowHandleChanged(IntPtr handle, ForzaGameKind kind)
+    {
+        try
+        {
+            GameWindowHandleChanged?.Invoke(handle, kind);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or UnauthorizedAccessException)
+        {
+            Diagnostics.WriteException("游戏窗口变更通知失败", ex);
+        }
+    }
+
+    private static Task<(IntPtr Handle, ForzaGameKind Kind, bool Running)> CaptureGameWindowAsync()
     {
         (IntPtr handle, ForzaGameKind kind) = FindByWindowEnumeration();
         if (handle != IntPtr.Zero)
         {
-            return (handle, kind);
+            return Task.FromResult((handle, kind, true));
         }
 
-        (handle, kind) = FindByProcessName();
+        return CaptureAfterWindowEnumerationAsync();
+    }
+
+    private static async Task<(IntPtr Handle, ForzaGameKind Kind, bool Running)> CaptureAfterWindowEnumerationAsync()
+    {
+        (IntPtr handle, ForzaGameKind kind, bool processRunning) = await FindByProcessNameAsync();
         if (handle != IntPtr.Zero)
         {
-            return (handle, kind);
+            return (handle, kind, true);
         }
 
-        return FindByWindowTitle();
+        (handle, kind, bool windowRunning) = await FindByWindowTitleAsync();
+        return (handle, kind, processRunning || windowRunning);
     }
 
     private static (IntPtr Handle, ForzaGameKind Kind) FindByWindowEnumeration()
@@ -196,14 +250,16 @@ public sealed class GameProcessMonitor : IDisposable
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
-    private static (IntPtr Handle, ForzaGameKind Kind) FindByProcessName()
+    private static async Task<(IntPtr Handle, ForzaGameKind Kind, bool Running)> FindByProcessNameAsync()
     {
+        bool anyRunning = false;
         foreach (var (identifier, gameKind) in Games)
         {
             Process[]? processes = null;
             try
             {
                 processes = Process.GetProcessesByName(identifier);
+                anyRunning |= processes.Length > 0;
                 if (processes.Length > 0)
                 {
                     Diagnostics.Write($"发现同名进程: {identifier}，数量={processes.Length}");
@@ -211,16 +267,17 @@ public sealed class GameProcessMonitor : IDisposable
 
                 foreach (Process process in processes)
                 {
-                    IntPtr handle = ReadMainWindowHandleWithRetry(process);
+                    IntPtr handle = await ReadMainWindowHandleWithRetryAsync(process);
                     Diagnostics.Write($"进程 {identifier} 主窗口句柄={(handle == IntPtr.Zero ? "0" : $"0x{handle:X}")}");
                     if (handle != IntPtr.Zero)
                     {
-                        return (handle, gameKind);
+                        return (handle, gameKind, true);
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex) when (IsProcessQueryFailure(ex))
             {
+                Diagnostics.WriteException($"查找同名进程失败: {identifier}", ex);
             }
             finally
             {
@@ -232,21 +289,24 @@ public sealed class GameProcessMonitor : IDisposable
                     }
                 }
             }
+
+            await Task.Yield();
         }
 
-        return (IntPtr.Zero, ForzaGameKind.None);
+        return (IntPtr.Zero, ForzaGameKind.None, anyRunning);
     }
 
-    private static (IntPtr Handle, ForzaGameKind Kind) FindByWindowTitle()
+    private static async Task<(IntPtr Handle, ForzaGameKind Kind, bool Running)> FindByWindowTitleAsync()
     {
         Process[] processes;
         try
         {
             processes = Process.GetProcesses();
         }
-        catch (Exception)
+        catch (Exception ex) when (IsProcessQueryFailure(ex))
         {
-            return (IntPtr.Zero, ForzaGameKind.None);
+            Diagnostics.WriteException("全进程枚举失败", ex);
+            return (IntPtr.Zero, ForzaGameKind.None, false);
         }
 
         try
@@ -255,20 +315,20 @@ public sealed class GameProcessMonitor : IDisposable
             foreach (Process process in processes)
             {
                 ForzaGameKind kind = MatchGameKeywords(process);
-                if (kind == ForzaGameKind.None)
+                if (kind != ForzaGameKind.None)
                 {
-                    continue;
+                    Diagnostics.Write($"窗口标题匹配: 进程={process.ProcessName} 类型={kind}");
+                    IntPtr handle = ReadMainWindowHandle(process);
+                    if (handle != IntPtr.Zero)
+                    {
+                        return (handle, kind, true);
+                    }
                 }
 
-                Diagnostics.Write($"窗口标题匹配: 进程={process.ProcessName} 类型={kind}");
-                IntPtr handle = ReadMainWindowHandle(process);
-                if (handle != IntPtr.Zero)
-                {
-                    return (handle, kind);
-                }
+                await Task.Yield();
             }
 
-            return (IntPtr.Zero, ForzaGameKind.None);
+            return (IntPtr.Zero, ForzaGameKind.None, false);
         }
         finally
         {
@@ -279,12 +339,12 @@ public sealed class GameProcessMonitor : IDisposable
         }
     }
 
-    private static IntPtr ReadMainWindowHandleWithRetry(Process process)
+    private static async Task<IntPtr> ReadMainWindowHandleWithRetryAsync(Process process)
     {
         IntPtr handle = ReadMainWindowHandle(process);
         for (int attempt = 1; handle == IntPtr.Zero && attempt < HandleRetryAttempts; attempt++)
         {
-            Thread.Sleep(HandleRetryDelayMs);
+            await Task.Delay(HandleRetryDelayMs);
             handle = ReadMainWindowHandle(process);
         }
 
@@ -298,88 +358,10 @@ public sealed class GameProcessMonitor : IDisposable
             process.Refresh();
             return process.MainWindowHandle;
         }
-        catch (Exception)
+        catch (Exception ex) when (IsProcessQueryFailure(ex))
         {
+            Diagnostics.WriteException("读取进程主窗口句柄失败", ex);
             return IntPtr.Zero;
-        }
-    }
-
-    private static bool CheckGameRunning()
-    {
-        if (AnyNamedGameProcess())
-        {
-            return true;
-        }
-
-        if (FindByWindowEnumeration().Handle != IntPtr.Zero)
-        {
-            return true;
-        }
-
-        return AnyWindowTitledGameProcess();
-    }
-
-    private static bool AnyNamedGameProcess()
-    {
-        foreach (var (identifier, _) in Games)
-        {
-            Process[]? processes = null;
-            try
-            {
-                processes = Process.GetProcessesByName(identifier);
-                if (processes.Length > 0)
-                {
-                    return true;
-                }
-            }
-            catch (Exception)
-            {
-            }
-            finally
-            {
-                if (processes is not null)
-                {
-                    foreach (Process process in processes)
-                    {
-                        process.Dispose();
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool AnyWindowTitledGameProcess()
-    {
-        Process[] processes;
-        try
-        {
-            processes = Process.GetProcesses();
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-
-        try
-        {
-            foreach (Process process in processes)
-            {
-                if (MatchGameKeywords(process) != ForzaGameKind.None)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-        finally
-        {
-            foreach (Process process in processes)
-            {
-                process.Dispose();
-            }
         }
     }
 
@@ -393,8 +375,9 @@ public sealed class GameProcessMonitor : IDisposable
             {
                 windowTitle = process.MainWindowTitle;
             }
-            catch (Exception)
+            catch (Exception ex) when (IsProcessQueryFailure(ex))
             {
+                Diagnostics.WriteException("读取进程窗口标题失败", ex);
                 windowTitle = string.Empty;
             }
 
@@ -407,10 +390,19 @@ public sealed class GameProcessMonitor : IDisposable
                 }
             }
         }
-        catch (Exception)
+        catch (Exception ex) when (IsProcessQueryFailure(ex))
         {
+            Diagnostics.WriteException("匹配游戏进程名称与窗口标题失败", ex);
         }
 
         return ForzaGameKind.None;
+    }
+
+    private static bool IsProcessQueryFailure(Exception exception)
+    {
+        // Process 在目标进程退出、无权限或窗口已销毁时会抛出这些异常；其余编程错误不吞。
+        return exception is InvalidOperationException
+            or UnauthorizedAccessException
+            or System.Security.SecurityException;
     }
 }

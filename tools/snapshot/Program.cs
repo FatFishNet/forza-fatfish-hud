@@ -45,25 +45,217 @@ internal static class Program
 
         try
         {
-            Run(options);
-            return 0;
+            bool deterministic = Run(options);
+
+            // --repeat 发现出图不确定时返回非零，脚本据此决定「要不要重新跑」。
+            // 其它模式一律 0。
+            return deterministic ? 0 : 3;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+            or System.IO.IOException
+            or InvalidOperationException
+            or ObjectDisposedException
+            or ArgumentException)
         {
             Console.Error.WriteLine("快照失败: " + ex);
             return 1;
         }
     }
 
-    private static void Run(SnapshotOptions options)
+    /// <returns>
+    /// 仅 <c>--repeat</c> 模式有返回值：true 表示 N 次完全一致，false 表示出图不确定。
+    /// 其它模式恒 true。
+    /// </returns>
+    private static bool Run(SnapshotOptions options)
     {
         if (!string.IsNullOrEmpty(options.Preset))
         {
             RunPreset(options);
-            return;
+            return true;
+        }
+
+        if (options.Repeat > 1)
+        {
+            return RunRepeat(options);
         }
 
         RenderOne(options, options.BuildPacket(), options.OutputPath);
+        return true;
+    }
+
+    /// <summary>
+    /// 确定性自检：同一状态连渲 N 次，逐字节比对。
+    /// <para>
+    /// 存在的理由（2026-12-09）：NFS19 同参数连跑会随机产出两种结果，逐像素只差
+    /// 1 个像素（D2D 抗锯齿抖动）。没有这个功能时，「改完代码复跑快照发现差异」
+    /// 无法区分是自己改的、还是工具抖的，只能靠碰运气重跑。
+    /// </para>
+    /// <para>
+    /// 每次都新建 D3D 设备与 RenderTarget，模拟「另一次运行」而不是「同一进程内重画」——
+    /// 抖动恰恰来自跨实例的抗锯齿状态，复用设备会掩盖它。
+    /// </para>
+    /// </summary>
+    private static bool RunRepeat(SnapshotOptions options)
+    {
+        int count = options.Repeat;
+        var hashes = new List<string>(count);
+        var firstPixelsByHash = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var firstIndexByHash = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        for (int i = 0; i < count; i++)
+        {
+            byte[] pixels = RenderToPixels(options, options.BuildPacket());
+            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels));
+            hashes.Add(hash);
+
+            if (!firstPixelsByHash.ContainsKey(hash))
+            {
+                firstPixelsByHash[hash] = pixels;
+                firstIndexByHash[hash] = i + 1;
+            }
+        }
+
+        System.IO.FileInfo info = new(options.OutputPath);
+        if (info.Directory is not null)
+        {
+            System.IO.Directory.CreateDirectory(info.Directory.FullName);
+        }
+
+        // 写第一张，供肉眼查看
+        PngWriter.Save(options.OutputPath, firstPixelsByHash[hashes[0]], options.Width, options.Height);
+
+        Console.WriteLine($"样式 {options.Style}：连渲 {count} 次");
+        Console.WriteLine($"  已写出首张：{options.OutputPath}");
+        Console.WriteLine();
+
+        if (firstPixelsByHash.Count == 1)
+        {
+            Console.WriteLine($"  结果：{count}/{count} 完全一致");
+            Console.WriteLine("        → 这一次全部一致；抖动是概率性的，要更可靠就把 N 加大（如 16）");
+            return true;
+        }
+
+        byte[] reference = firstPixelsByHash[hashes[0]];
+        Console.WriteLine($"  ⚠️ 结果：出现 {firstPixelsByHash.Count} 种不同输出 —— 该样式出图**不确定**");
+        Console.WriteLine();
+
+        foreach (string hash in firstPixelsByHash.Keys)
+        {
+            int hits = hashes.Count(h => h == hash);
+            (int diffPixels, int maxDelta) = ComparePixels(firstPixelsByHash[hash], reference);
+            Console.WriteLine(
+                $"    {hash[..12]}  出现 {hits}/{count} 次（首次第 {firstIndexByHash[hash]} 次）" +
+                $"  与首帧差 {diffPixels} 像素 / 最大通道差 {maxDelta}");
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("  说明：差异只有几个像素、通道差为 1 时，通常是 D2D 抗锯齿抖动，");
+        Console.WriteLine("        不是渲染逻辑回归 —— 请改用 judge.py（带容差）判定，不要逐字节比。");
+        return false;
+    }
+
+    /// <summary>逐像素统计两个 RGBA 缓冲的差异，返回 (差异像素数, 最大通道差)。</summary>
+    private static (int DiffPixels, int MaxDelta) ComparePixels(byte[] a, byte[] b)
+    {
+        int diffPixels = 0;
+        int maxDelta = 0;
+
+        for (int p = 0; p < a.Length && p + 3 < b.Length; p += 4)
+        {
+            int d0 = Math.Abs(a[p] - b[p]);
+            int d1 = Math.Abs(a[p + 1] - b[p + 1]);
+            int d2 = Math.Abs(a[p + 2] - b[p + 2]);
+            int d3 = Math.Abs(a[p + 3] - b[p + 3]);
+            int delta = Math.Max(Math.Max(d0, d1), Math.Max(d2, d3));
+
+            if (delta == 0)
+            {
+                continue;
+            }
+
+            diffPixels++;
+            if (delta > maxDelta)
+            {
+                maxDelta = delta;
+            }
+        }
+
+        return (diffPixels, maxDelta);
+    }
+
+    /// <summary>渲染一次并只返回像素，不落盘。</summary>
+    private static byte[] RenderToPixels(SnapshotOptions options, ForzaOverlay.Core.Telemetry.ForzaDataPacket packet)
+    {
+        using ID3D11Device device = CreateDevice();
+        using ID3D11Texture2D texture = CreateColorTexture(device, options.Width, options.Height);
+        using IDXGISurface surface = texture.QueryInterface<IDXGISurface>();
+        using ID2D1RenderTarget target = CreateRenderTarget(surface);
+        using Vortice.DirectWrite.IDWriteFactory dwrite = CreateDWriteFactory();
+
+        DrawFrame(target, dwrite, options, options.Width, options.Height, packet);
+
+        return ReadBack(device, texture, options.Width, options.Height);
+    }
+
+    private static ID3D11Texture2D CreateColorTexture(ID3D11Device device, int width, int height)
+    {
+        Texture2DDescription desc = new()
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget,
+            CPUAccessFlags = CpuAccessFlags.None,
+        };
+
+        return device.CreateTexture2D(desc);
+    }
+
+    private static ID2D1RenderTarget CreateRenderTarget(IDXGISurface surface)
+    {
+        using ID2D1Factory factory = D2D1.D2D1CreateFactory<ID2D1Factory>();
+        ID2D1RenderTarget target = factory.CreateDxgiSurfaceRenderTarget(
+            surface,
+            new RenderTargetProperties
+            {
+                PixelFormat = new Vortice.DCommon.PixelFormat(
+                    Format.B8G8R8A8_UNorm,
+                    Vortice.DCommon.AlphaMode.Premultiplied),
+                Type = RenderTargetType.Hardware,
+            });
+
+        target.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
+        return target;
+    }
+
+    private static Vortice.DirectWrite.IDWriteFactory CreateDWriteFactory()
+    {
+        return Vortice.DirectWrite.DWrite.DWriteCreateFactory<Vortice.DirectWrite.IDWriteFactory>(
+            Vortice.DirectWrite.FactoryType.Shared);
+    }
+
+    private static void DrawFrame(
+        ID2D1RenderTarget target,
+        Vortice.DirectWrite.IDWriteFactory dwrite,
+        SnapshotOptions options,
+        int width,
+        int height,
+        ForzaOverlay.Core.Telemetry.ForzaDataPacket packet)
+    {
+        target.BeginDraw();
+        try
+        {
+            target.Clear(new Color4(0f, 0f, 0f, 0f));
+            DrawScene(target, options, dwrite, width, height, packet);
+        }
+        finally
+        {
+            target.EndDraw();
+        }
     }
 
     /// <summary>
@@ -93,54 +285,13 @@ internal static class Program
 
         // 视口就是输出画布本身：这样 widthRatio=1 时 scale 恰好等于 1，
         // 面板按基准尺寸 1:1 落在画布上，量出来的像素直接就是设计坐标。
-        int viewportWidth = width;
-        int viewportHeight = height;
-
         using ID3D11Device device = CreateDevice();
-
-        Texture2DDescription colorDesc = new()
-        {
-            Width = (uint)width,
-            Height = (uint)height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = Format.B8G8R8A8_UNorm,
-            SampleDescription = new SampleDescription(1, 0),
-            Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.RenderTarget,
-            CPUAccessFlags = CpuAccessFlags.None,
-        };
-
-        using ID3D11Texture2D colorTexture = device.CreateTexture2D(colorDesc);
-
-        using ID2D1Factory d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory>();
+        using ID3D11Texture2D colorTexture = CreateColorTexture(device, width, height);
         using IDXGISurface surface = colorTexture.QueryInterface<IDXGISurface>();
-        using ID2D1RenderTarget target = d2dFactory.CreateDxgiSurfaceRenderTarget(
-            surface,
-            new RenderTargetProperties
-            {
-                PixelFormat = new Vortice.DCommon.PixelFormat(
-                    Format.B8G8R8A8_UNorm,
-                    Vortice.DCommon.AlphaMode.Premultiplied),
-                Type = RenderTargetType.Hardware,
-            });
+        using ID2D1RenderTarget target = CreateRenderTarget(surface);
+        using Vortice.DirectWrite.IDWriteFactory dwrite = CreateDWriteFactory();
 
-        target.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
-
-        Vortice.DirectWrite.IDWriteFactory dwrite =
-            Vortice.DirectWrite.DWrite.DWriteCreateFactory<Vortice.DirectWrite.IDWriteFactory>(
-                Vortice.DirectWrite.FactoryType.Shared);
-        try
-        {
-            target.BeginDraw();
-            target.Clear(new Color4(0f, 0f, 0f, 0f));
-            DrawScene(target, options, dwrite, viewportWidth, viewportHeight, packet);
-            target.EndDraw();
-        }
-        finally
-        {
-            dwrite.Dispose();
-        }
+        DrawFrame(target, dwrite, options, width, height, packet);
 
         byte[] bgra = ReadBack(device, colorTexture, width, height);
         PngWriter.Save(outputPath, bgra, width, height);
@@ -186,7 +337,7 @@ internal static class Program
         HudModuleLayout layout = new() { X = 0, Y = 0, WidthRatio = 1.0 };
 
         // 学习器只读不写：传一个临时目录，避免污染程序目录下的 data\
-        ShiftPointLearner learner = new(
+        using ShiftPointLearner learner = new(
             System.IO.Path.Combine(System.IO.Path.GetTempPath(), "forza-snapshot-learner"));
 
         // 增压是否「存在」由调用方决定：预设里 -3bar 也是有效值（真空），
@@ -195,7 +346,7 @@ internal static class Program
 
         // 内置字体集合（D-DIN + Orbitron + Rajdhani）：RingScene 靠它找 Rajdhani。
         // 快照工具的 bin 目录下有 Assets/Fonts（主程序 csproj 的复制项会带过来）。
-        Vortice.DirectWrite.IDWriteFontCollection1? customFonts = LoadEmbeddedFonts(dwrite);
+        using Vortice.DirectWrite.IDWriteFontCollection1? customFonts = LoadEmbeddedFonts(dwrite);
 
         switch (options.Style)
         {
@@ -228,6 +379,7 @@ internal static class Program
                     hasPacket: true,
                     learner,
                     options.MaxRpm,
+                    hasBoost: options.Boost is not null,
                     viewportX: 0,
                     viewportY: 0,
                     viewportWidth: viewportWidth,
@@ -263,6 +415,7 @@ internal static class Program
                     hasPacket: true,
                     learner,
                     options.MaxRpm,
+                    hasBoost: options.Boost is not null,
                     useLearnedRedline: false,
                     viewportX: 0,
                     viewportY: 0,
@@ -282,6 +435,7 @@ internal static class Program
                     hasPacket: true,
                     learner,
                     options.MaxRpm,
+                    hasBoost: options.Boost is not null,
                     useLearnedRedline: false,
                     viewportX: 0,
                     viewportY: 0,
@@ -320,6 +474,7 @@ internal static class Program
                     hasPacket: true,
                     learner,
                     options.MaxRpm,
+                    hasBoost: options.Boost is not null,
                     useLearnedRedline: false,
                     viewportX: 0,
                     viewportY: 0,
@@ -339,6 +494,7 @@ internal static class Program
                     hasPacket: true,
                     learner,
                     options.MaxRpm,
+                    hasBoost: options.Boost is not null,
                     useLearnedRedline: false,
                     viewportX: 0,
                     viewportY: 0,
@@ -377,6 +533,7 @@ internal static class Program
                     hasPacket: true,
                     learner,
                     options.MaxRpm,
+                    hasBoost: options.Boost is not null,
                     useLearnedRedline: false,
                     viewportX: 0,
                     viewportY: 0,
@@ -433,7 +590,9 @@ internal static class Program
                 factory.QueryInterface<Vortice.DirectWrite.IDWriteFactory3>();
             return factory3.CreateFontCollectionFromFontSet(fontSet);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+            or System.IO.IOException
+            or ArgumentException)
         {
             Console.Error.WriteLine("内置字体加载失败（将回退系统字体）: " + ex.Message);
             return null;

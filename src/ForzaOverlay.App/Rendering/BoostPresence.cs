@@ -3,93 +3,64 @@ using ForzaOverlay.Core.Telemetry;
 namespace ForzaOverlay.App.Rendering;
 
 /// <summary>
-/// 无增压车辆检测：游戏对自然吸气车同样会填充 Boost 字段，且数值会漂移，
-/// 直接当真实增压会让增压表指针乱摆。判定依据是"踩油门时是否建立正压"——
-/// 自吸车无论怎么踩都不会出现稳定的正压，增压车则必然建立。
-/// 判定为无增压后，绘制方按各自约定表现（NFS19 归中、GHOST 显示 0.00）。
+/// 无增压车辆检测。判定依据只有一条：**这台车有没有建立过正压**。
+/// <para>
+/// 游戏对自吸车同样会填 <c>Boost</c> 字段，但填的是垃圾值 —— 实测收油滑行时
+/// <b>−1.01 bar ≈ −14.65 psi</b>，比绝对真空（−14.7 psi）还深，物理上不可能。
+/// 直接当真实读数画出来，增压表指针/读数就是错的。
+/// </para>
+/// <para>
+/// **2026-12-09 用户拍板：「没有就是没有」—— 不做观察期。**
+/// 判定完成前一律按「无增压」处理，见 <see cref="HasBoost"/>。
+/// </para>
 /// </summary>
 internal sealed class BoostPresence
 {
-    private const float ThrottleThreshold = 0.4f;
+    /// <summary>建立多高的正压才算「这是增压车」。0.5 psi ≈ 0.034 bar，一脚油门远不止。</summary>
     private const float PositiveBoostPsi = 0.5f;
-    private const long ConfirmMs = 1500;
-    private const long IdleResetMs = 5000;
 
     private int _carOrdinal = int.MinValue;
-    private long _throttleMs;
-    private long _noBoostMs;
-    private long _lastTickMs;
     private bool _hasBoost;
-    private bool _decided;
 
-    /// <summary>当前车辆是否确认有增压。未判定前按"有"处理，避免起步瞬间闪变。</summary>
-    internal bool HasBoost => !_decided || _hasBoost;
+    /// <summary>
+    /// 当前车辆是否确认有增压。**默认 false** —— 没证据就是没有。
+    /// <para>
+    /// 一旦某刻见到正压（&gt; 0.5 psi）即置 true，此后不再回退，直到换车。
+    /// </para>
+    /// <para>
+    /// ⚠️ 已知代价（2026-12-09 用户接受）：增压车在换车/重开比赛后，
+    /// 要到第一次踩出正压才恢复显示，那之前增压显示 0.00。
+    /// </para>
+    /// </summary>
+    internal bool HasBoost => _hasBoost;
 
-    /// <summary>是否为已知的无增压车辆。</summary>
-    internal bool IsConfirmedAbsent => _decided && !_hasBoost;
-
+    /// <param name="packet">一帧遥测包。</param>
+    /// <param name="tickMs">
+    /// 保留此形参是为了调用方签名稳定；本类已不做任何时间累计（无观察期），不再读取它。
+    /// </param>
     internal void Update(in ForzaDataPacket packet, long tickMs)
     {
+        _ = tickMs;
+
+        // 换车（含首次调用：_carOrdinal 初值是 int.MinValue）：只重置状态，
+        // **不要 return** —— 这一帧的正压同样是证据。早先这里 return 会让
+        // 「换车后踩出正压的那一帧」被丢掉，增压车要等下一帧才恢复显示。
         if (packet.CarOrdinal != _carOrdinal)
         {
-            // 换车：重置所有判定状态
             _carOrdinal = packet.CarOrdinal;
-            _throttleMs = 0;
-            _noBoostMs = 0;
-            _lastTickMs = tickMs;
             _hasBoost = false;
-            _decided = false;
-            return;
         }
 
-        long delta = _lastTickMs > 0 ? Math.Clamp(tickMs - _lastTickMs, 0, 100) : 0;
-        _lastTickMs = tickMs;
-
+        // 菜单 / 车库 / 暂停时游戏不吐有效数据，别拿它当证据
         if (!packet.RaceOn || packet.EngineMaxRpm <= 1f)
         {
             return;
         }
 
-        float psi = packet.BoostPsi;
-
-        if (psi > PositiveBoostPsi)
+        if (packet.BoostPsi > PositiveBoostPsi)
         {
             // 建立过正压就是增压车，不再回退
             _hasBoost = true;
-            _decided = true;
-            _noBoostMs = 0;
-            return;
-        }
-
-        if (_decided)
-        {
-            return;
-        }
-
-        // 只在"踩油门且转速已起来"时累计无增压时间，滑行与怠速不算证据
-        bool underLoad = packet.ThrottleNormalized >= ThrottleThreshold
-            && packet.CurrentEngineRpm > packet.EngineIdleRpm * 1.5f;
-
-        if (!underLoad)
-        {
-            _noBoostMs = Math.Max(0, _noBoostMs - delta);
-            return;
-        }
-
-        _throttleMs += delta;
-        _noBoostMs += delta;
-
-        // 踩了足够久的油门都没建立正压，判定为无增压
-        if (_noBoostMs >= ConfirmMs)
-        {
-            _decided = true;
-            _hasBoost = false;
-        }
-
-        // 长时间没有负载，清掉累计的证据
-        if (_throttleMs > IdleResetMs && _noBoostMs >= ConfirmMs)
-        {
-            _throttleMs = 0;
         }
     }
 }

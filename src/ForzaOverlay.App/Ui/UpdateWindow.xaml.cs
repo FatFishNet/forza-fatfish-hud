@@ -47,7 +47,8 @@ public partial class UpdateWindow : Window
             await Task.Delay(600);
             UpdateApplier.LaunchAndExit(scriptPath);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             ForzaOverlay.Core.Logging.Diagnostics.Write("更新失败: " + ex);
             StatusText.Text = "更新失败：" + ex.Message;

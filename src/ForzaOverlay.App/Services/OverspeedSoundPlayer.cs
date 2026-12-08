@@ -40,6 +40,7 @@ public sealed class OverspeedSoundPlayer : IDisposable
     private int _remaining;
     private bool _looping;
     private bool _active;
+    private bool _disposed;
 
     public OverspeedSoundPlayer()
     {
@@ -57,6 +58,11 @@ public sealed class OverspeedSoundPlayer : IDisposable
     /// <summary>按当前设置（次数/延迟/音量）播放一次预览。</summary>
     public void Preview()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         AppSettings? settings = AppServices.CurrentSettings;
         if (settings is null || !settings.EnableOverspeedSound || string.IsNullOrWhiteSpace(settings.OverspeedSoundPath))
         {
@@ -86,12 +92,30 @@ public sealed class OverspeedSoundPlayer : IDisposable
     /// <summary>停止预览或超速提示音。</summary>
     public void StopAll()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         Stop();
     }
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _timer.Tick -= OnTick;
         _timer.Stop();
+        if (_player is not null)
+        {
+            _player.MediaOpened -= OnMediaOpened;
+            _player.MediaFailed -= OnMediaFailed;
+        }
+
         Stop();
         _player?.Close();
         _player = null;
@@ -99,6 +123,11 @@ public sealed class OverspeedSoundPlayer : IDisposable
 
     private void OnTick(object? sender, EventArgs e)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         AppSettings? settings = AppServices.CurrentSettings;
         if (settings is null || !settings.EnableOverspeedSound)
         {
@@ -115,10 +144,9 @@ public sealed class OverspeedSoundPlayer : IDisposable
             return;
         }
 
-        if (!AppServices.TryReadLatest(out TelemetryFrame frame))
+        if (!AppServices.TryPeekLatest(out TelemetryFrame frame))
         {
-            // 渲染线程也在消费遥测队列，UI 定时器读不到新包时沿用上一帧，
-            // 否则 120ms 的定时器会被误判成“没有遥测”而反复重置。
+            // UI 定时器只读接收线程发布的最新快照，不消费渲染通道；尚未收到帧时沿用上一帧。
             if (!_hasLastFrame)
             {
                 StopIfActive();
@@ -359,6 +387,11 @@ public sealed class OverspeedSoundPlayer : IDisposable
 
     private void EnsurePlayer(string path)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(path))
         {
             Stop();
@@ -387,7 +420,7 @@ public sealed class OverspeedSoundPlayer : IDisposable
         {
             _player = new MediaPlayer();
             _player.MediaOpened += OnMediaOpened;
-            _player.MediaFailed += (_, args) => Diagnostics.Write("超速提示音播放失败: " + args.ErrorException?.Message);
+            _player.MediaFailed += OnMediaFailed;
         }
 
         if (!string.Equals(_path, fullPath, StringComparison.OrdinalIgnoreCase))
@@ -400,8 +433,23 @@ public sealed class OverspeedSoundPlayer : IDisposable
         }
     }
 
+    private void OnMediaFailed(object? sender, ExceptionEventArgs args)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Diagnostics.Write("超速提示音播放失败: " + args.ErrorException?.Message);
+    }
+
     private void OnMediaOpened(object? sender, EventArgs e)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (_player is not null && _player.NaturalDuration.HasTimeSpan)
         {
             _duration = _player.NaturalDuration.TimeSpan;
@@ -418,6 +466,11 @@ public sealed class OverspeedSoundPlayer : IDisposable
 
     private void StartOne()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (_player is null)
         {
             Stop();
@@ -433,7 +486,7 @@ public sealed class OverspeedSoundPlayer : IDisposable
             _playing = true;
             Diagnostics.Write($"[超速音] 播放: 剩余={(_looping ? "循环" : (_remaining - 1).ToString(CultureInfo.InvariantCulture))} 时长={_duration.TotalSeconds:F2}s");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Diagnostics.Write("超速提示音播放异常: " + ex.Message);
             Stop();

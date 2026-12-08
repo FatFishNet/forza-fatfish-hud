@@ -19,8 +19,18 @@ internal sealed class GhostPanel : IDisposable
 {
     private const float BaseWidth = 420f;
 
-    private readonly IDWriteFontCollection1? _customFonts;
-    private readonly string? _customFamilyName;
+    /// <summary>
+    /// 档位铭牌的倾斜角（度）。原型与旧版都是 **-12**，用户 2026-12-08 反馈
+    /// 「倾斜过大」，按 20% 降幅改为 **-9.6**。只影响档位这一块。
+    /// </summary>
+    private const float GearSkewDegrees = -9.6f;
+
+    /// <summary>
+    /// 速度数字的倾斜角（度）。**保持 -12 不变** —— 用户只提到档位，速度那排没说要动。
+    /// 如果以后也嫌大，把它一起调，别直接改常量值（两者现在有意不同）。
+    /// </summary>
+    private const float SpeedSkewDegrees = -12f;
+
     private readonly Dictionary<char, ID2D1PathGeometry> _digitGeometryCache = [];
     private IDWriteFontFace? _ghostFontFace;
     private ID2D1PathGeometry? _gearPlatePath;
@@ -39,9 +49,6 @@ internal sealed class GhostPanel : IDisposable
         {
             return;
         }
-
-        _customFonts = customFonts;
-        _customFamilyName = customFamilyName;
 
         string ghostFamily = customFamilyName ?? "Bahnschrift";
 
@@ -138,8 +145,10 @@ internal sealed class GhostPanel : IDisposable
 
         string gear = hasPacket ? gearFormatter.Format(packet.GearNumber) : "--";
         Matrix3x2 gearBaseTransform = target.Transform;
+        // 档位铭牌的倾斜角：原 -12°，用户 2026-12-08 反馈「倾斜过大」，降 20% → -9.6°。
+        // 只改档位这一块；下方速度数字的倾斜另算（见 const SpeedSkewDegrees）。
         Matrix3x2 gearSkew = Matrix3x2.CreateTranslation(-44f, -194f)
-            * Matrix3x2.CreateSkew(-12f * MathF.PI / 180f, 0f)
+            * Matrix3x2.CreateSkew(GearSkewDegrees * MathF.PI / 180f, 0f)
             * Matrix3x2.CreateTranslation(44f, 194f);
         target.Transform = gearSkew * gearBaseTransform;
         HudDraw.Text(target, gear, _ghostGearValueFormat, shadowBrush, 0f, 160f, 88f, 88f);
@@ -153,7 +162,7 @@ internal sealed class GhostPanel : IDisposable
 
             Matrix3x2 baseTransform = target.Transform;
             Matrix3x2 skew = Matrix3x2.CreateTranslation(-102f, -8f)
-                * Matrix3x2.CreateSkew(-12f * MathF.PI / 180f, 0f)
+                * Matrix3x2.CreateSkew(SpeedSkewDegrees * MathF.PI / 180f, 0f)
                 * Matrix3x2.CreateTranslation(102f, 8f);
             target.Transform = skew * baseTransform;
 
@@ -306,6 +315,21 @@ internal sealed class GhostPanel : IDisposable
         }
 
         return geometry;
+    }
+
+    /// <summary>
+    /// 释放并清空绑定 Direct2D 设备的几何缓存；重复调用安全。
+    /// </summary>
+    internal void InvalidateDeviceResources()
+    {
+        foreach (ID2D1PathGeometry geometry in _digitGeometryCache.Values)
+        {
+            geometry.Dispose();
+        }
+
+        _digitGeometryCache.Clear();
+        _gearPlatePath?.Dispose();
+        _gearPlatePath = null;
     }
 
     public void Dispose()

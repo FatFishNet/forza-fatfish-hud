@@ -26,7 +26,6 @@ namespace ForzaOverlay.App.Rendering;
 internal sealed class AltezzaScene : IDisposable
 {
     private const float BaseWidth = 1054f;
-    private const float BaseHeight = 722f;
 
     // 原型画布 1440×720，图形包围盒左上角在 (199.1, 4.3)，
     // 平移后落到 (5,5) 的 5px 安全边距上。
@@ -198,29 +197,36 @@ internal sealed class AltezzaScene : IDisposable
     private static readonly Color4 LcdInnerStrokeColor = new(0xC6 / 255f, 0xBE / 255f, 0xA8 / 255f, 1f);
     private static readonly Color4 LcdDividerColor = new(0xBE / 255f, 0xB6 / 255f, 0x9F / 255f, 1f);
 
-    private readonly AltezzaGlyphCache _glyphs = new();
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushCache = [];
+    private AltezzaGlyphCache _glyphs = new();
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearFormatter = new(neutralIsN: true, initialGear: 0);
     private readonly IDWriteFactory? _dwrite;
 
-    private readonly IDWriteTextFormat? _tachoNumFormat;
-    private readonly IDWriteTextFormat? _tachoUnitFormat;
-    private readonly IDWriteTextFormat? _mphNumFormat;
-    private readonly IDWriteTextFormat? _kmhNumFormat;
-    private readonly IDWriteTextFormat? _mphUnitFormat;
-    private readonly IDWriteTextFormat? _kmhUnitFormat;
-    private readonly IDWriteTextFormat? _gearFormat;
-    private readonly IDWriteTextFormat? _subNumFormat;
-    private readonly IDWriteTextFormat? _subNumSmallFormat;
-    private readonly IDWriteTextFormat? _subLabelFormat;
-    private readonly IDWriteTextFormat? _subLabelSmallFormat;
-    private readonly IDWriteTextFormat? _boostCaptionFormat;
-    private readonly IDWriteTextFormat? _boostUnitFormat;
+    private IDWriteTextFormat? _tachoNumFormat;
+    private IDWriteTextFormat? _tachoUnitFormat;
+    private IDWriteTextFormat? _mphNumFormat;
+    private IDWriteTextFormat? _kmhNumFormat;
+    private IDWriteTextFormat? _mphUnitFormat;
+    private IDWriteTextFormat? _kmhUnitFormat;
+    private IDWriteTextFormat? _gearFormat;
+    private IDWriteTextFormat? _subNumFormat;
+    private IDWriteTextFormat? _subNumSmallFormat;
+    private IDWriteTextFormat? _subLabelFormat;
+    private IDWriteTextFormat? _subLabelSmallFormat;
+    private IDWriteTextFormat? _boostCaptionFormat;
+    private IDWriteTextFormat? _boostUnitFormat;
 
     private ID2D1StrokeStyle? _roundStroke;
     private ID2D1StrokeStyle? _flatStroke;
     private ID2D1PathGeometry? _teethGeometry;
     private ID2D1PathGeometry? _tempWaveUpper;
     private ID2D1PathGeometry? _tempWaveLower;
+
+    // 恒定转速单位文字：文案、格式、字距和框尺寸都不变，layout 只建一次。
+    private IDWriteTextLayout? _tachoUnitLayout;
+    private IDWriteTextLayout1? _tachoUnitLayout1;
+
+    private bool _disposed;
 
     // 表盘渐变画刷：渲染目标在整个进程里只创建一次（见 GpuOverlayWindow.InitializeD3D），
     // 所以这里可以整表缓存，不必每帧重建几条渐变。
@@ -230,7 +236,6 @@ internal sealed class AltezzaScene : IDisposable
     private ID2D1LinearGradientBrush? _lcdBrush;
 
     // 装饰小表：隔几秒轻微跳一下，再平滑跟上（每帧随机抖动会像坏了）
-    private readonly Random _random = new();
     private long _lastDecorMs;
     private long _voltNextJumpMs;
     private float _voltDrift;
@@ -245,21 +250,32 @@ internal sealed class AltezzaScene : IDisposable
 
         _dwrite = dwrite;
 
+        EnsureTextFormats();
+    }
+
+    /// <summary>设备重建后懒建文字格式；正常帧不重复创建。</summary>
+    private void EnsureTextFormats()
+    {
+        if (_dwrite is null || _tachoNumFormat is not null)
+        {
+            return;
+        }
+
         // 原型字体是 Bahnschrift SemiCondensed；本机只有 Bahnschrift 本体。
         // 字体族名不能带 " SemiCondensed"，否则找不到会回落到默认字体，改用 FontStretch 请求窄体。
-        _tachoNumFormat = CreateFormat(dwrite, 50f, FontWeight.DemiBold, FontStretch.SemiCondensed);
-        _tachoUnitFormat = CreateFormat(dwrite, 22f, FontWeight.Normal, FontStretch.SemiCondensed);
-        _mphNumFormat = CreateFormat(dwrite, 46f, FontWeight.Medium, FontStretch.SemiCondensed);
-        _kmhNumFormat = CreateFormat(dwrite, 36f, FontWeight.Normal, FontStretch.SemiCondensed);
-        _mphUnitFormat = CreateFormat(dwrite, 41f, FontWeight.Medium, FontStretch.SemiCondensed);
-        _kmhUnitFormat = CreateFormat(dwrite, 31f, FontWeight.Normal, FontStretch.SemiCondensed);
-        _gearFormat = CreateFormat(dwrite, 54f, FontWeight.Normal, FontStretch.SemiCondensed);
-        _subNumFormat = CreateFormat(dwrite, 23f, FontWeight.Medium, FontStretch.Normal);
-        _subNumSmallFormat = CreateFormat(dwrite, 20f, FontWeight.Medium, FontStretch.Normal);
-        _subLabelFormat = CreateFormat(dwrite, 19f, FontWeight.Medium, FontStretch.Normal);
-        _subLabelSmallFormat = CreateFormat(dwrite, 16f, FontWeight.Medium, FontStretch.Normal);
-        _boostCaptionFormat = CreateFormat(dwrite, 15f, FontWeight.Normal, FontStretch.Normal);
-        _boostUnitFormat = CreateFormat(dwrite, 12f, FontWeight.Normal, FontStretch.Normal);
+        _tachoNumFormat = CreateFormat(_dwrite, 50f, FontWeight.DemiBold, FontStretch.SemiCondensed);
+        _tachoUnitFormat = CreateFormat(_dwrite, 22f, FontWeight.Normal, FontStretch.SemiCondensed);
+        _mphNumFormat = CreateFormat(_dwrite, 46f, FontWeight.Medium, FontStretch.SemiCondensed);
+        _kmhNumFormat = CreateFormat(_dwrite, 36f, FontWeight.Normal, FontStretch.SemiCondensed);
+        _mphUnitFormat = CreateFormat(_dwrite, 41f, FontWeight.Medium, FontStretch.SemiCondensed);
+        _kmhUnitFormat = CreateFormat(_dwrite, 31f, FontWeight.Normal, FontStretch.SemiCondensed);
+        _gearFormat = CreateFormat(_dwrite, 54f, FontWeight.Normal, FontStretch.SemiCondensed);
+        _subNumFormat = CreateFormat(_dwrite, 23f, FontWeight.Medium, FontStretch.Normal);
+        _subNumSmallFormat = CreateFormat(_dwrite, 20f, FontWeight.Medium, FontStretch.Normal);
+        _subLabelFormat = CreateFormat(_dwrite, 19f, FontWeight.Medium, FontStretch.Normal);
+        _subLabelSmallFormat = CreateFormat(_dwrite, 16f, FontWeight.Medium, FontStretch.Normal);
+        _boostCaptionFormat = CreateFormat(_dwrite, 15f, FontWeight.Normal, FontStretch.Normal);
+        _boostUnitFormat = CreateFormat(_dwrite, 12f, FontWeight.Normal, FontStretch.Normal);
     }
 
     private static IDWriteTextFormat? CreateFormat(IDWriteFactory dwrite, float size, FontWeight weight, FontStretch stretch)
@@ -286,6 +302,13 @@ internal sealed class AltezzaScene : IDisposable
         int viewportWidth,
         int viewportHeight)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.34f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
@@ -293,8 +316,13 @@ internal sealed class AltezzaScene : IDisposable
 
         UpdateDecorations();
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRpm = ResolveRedline(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        // 关闭校正时保留原型 6 千转/92% 回退；无包时仍取量程 75%。
+        float fallbackRpm = useLearnedRedline
+            ? spanRpm * 0.75f
+            : Math.Min(6000f, spanRpm * 0.92f);
+        float redlineRpm = HudDraw.TachoRedline(
+            learner, in packet, hasPacket, maxRpm, spanRpm, useLearnedRedline, fallbackRpm);
 
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
         float mph = hasPacket ? packet.SpeedKmh / 1.609344f : 0f;
@@ -302,7 +330,7 @@ internal sealed class AltezzaScene : IDisposable
         // 速度表允许爆表：这是有明确数字刻度的主表，超出量程时指针继续顺时针转出表盘，
         // 玩家喜欢这种效果（2026-11-12 用户明确要求）。只保留下界 0，不夹上界。
         float mphRatio = Math.Max(mph / SpeedoVmaxMph, 0f);
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearFormatter.Format(packet.GearNumber) : "N";
 
         float boostValue = hasPacket && hasBoost ? Math.Clamp(packet.BoostBar, 0f, BoostVmax) : 0f;
         float voltValue = Math.Clamp(VoltBase + _voltDrift, 0f, VoltVmax);
@@ -333,62 +361,6 @@ internal sealed class AltezzaScene : IDisposable
 
         target.Transform = caller;
     }
-
-    /// <summary>
-    /// 转速表量程：跟随车辆最大转速并按千转向上取整（7500→8 千转）。
-    /// 固定 8 千转会让高转车指针顶死、低转车剩一大段空白。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    private static float ResolveRedline(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket)
-        {
-            return spanRpm * 0.75f;
-        }
-
-        if (!useLearnedRedline)
-        {
-            // 关闭红区校正时回退到原型固定的 6.0 千转，低转车取量程 92% 避免红区出界
-            return Math.Min(6000f, spanRpm * 0.92f);
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm);
-    }
-
-    /// <summary>档位文案：-1→R、0→N、1..10 原样、11 是换挡瞬间，保持上一帧。</summary>
-    private string FormatGear(int gear)
-    {
-        if (gear == 11)
-        {
-            return _stableGearText;
-        }
-
-        string text = gear switch
-        {
-            < 0 => "R",
-            0 => "N",
-            <= 10 => gear.ToString(CultureInfo.InvariantCulture),
-            _ => _stableGearText,
-        };
-
-        _stableGearText = text;
-        return text;
-    }
-
-    private string _stableGearText = "N";
 
     // ─────────────────────────── 转速表 ───────────────────────────
 
@@ -450,62 +422,49 @@ internal sealed class AltezzaScene : IDisposable
         // 单位照实车横排，落在盘内底部。
         // 原型是 SVG：y 表示基线，字号 22 配 letter-spacing 1.4、opacity 0.92。
         // 这里走 D2D 的行高居中，基线语义不同，实测偏低 8px，用常量补回。
-        DrawSpacedText(
-            _dwrite,
-            target,
-            "x1000r/min",
-            _tachoUnitFormat,
-            cream,
-            TachoX,
-            TachoY + (TachoR * 0.905f) - 5f - TachoUnitBaselineFix,
-            220f,
-            30f,
-            letterSpacingPx: 1.4f,
-            opacity: 0.92f);
+        DrawTachoUnitText(target, cream);
     }
 
     /// <summary>
-    /// 带字距的居中文字。DirectWrite 的 <c>IDWriteTextLayout1.SetCharacterSpacing</c>
-    /// 单位是「em 的千分之一」，而设计稿给的是像素，所以要按字号换算。
+    /// 绘制恒定的转速单位文字。文案、格式、字距与框尺寸均不变，layout 只建一次；
+    /// DirectWrite 的 <c>IDWriteTextLayout1.SetCharacterSpacing</c> 单位是「em 的千分之一」，
+    /// 而设计稿给的是像素，所以只在初始化时按实测标定换算。
     /// </summary>
-    private static void DrawSpacedText(
-        IDWriteFactory? dwrite,
-        ID2D1RenderTarget target,
-        string text,
-        IDWriteTextFormat? format,
-        ID2D1SolidColorBrush brush,
-        float centerX,
-        float centerY,
-        float width,
-        float height,
-        float letterSpacingPx,
-        float opacity)
+    private void DrawTachoUnitText(ID2D1RenderTarget target, ID2D1SolidColorBrush brush)
     {
-        if (format is null || dwrite is null)
+        if (_tachoUnitLayout is null)
         {
-            return;
-        }
+            if (_dwrite is null || _tachoUnitFormat is null)
+            {
+                return;
+            }
 
-        using IDWriteTextLayout layout = dwrite.CreateTextLayout(text, format, width, height);
+            const float width = 220f;
+            const float height = 30f;
+            const float letterSpacingPx = 1.4f;
 
-        // 字距只在 IDWriteTextLayout1 上有；拿不到就按原样画，不至于画不出来
-        if (letterSpacingPx > 0f)
-        {
-            using IDWriteTextLayout1? layout1 = layout.QueryInterfaceOrNull<IDWriteTextLayout1>();
+            _tachoUnitLayout = _dwrite.CreateTextLayout("x1000r/min", _tachoUnitFormat, width, height);
+            IDWriteTextLayout1? layout1 = _tachoUnitLayout.QueryInterfaceOrNull<IDWriteTextLayout1>();
             if (layout1 is not null)
             {
-                // 单位见 CharacterSpacingUnitToPx 的注释，按实测标定换算
+                // 单位见 CharacterSpacingUnitToPx 的注释，按实测标定换算。
                 float em = letterSpacingPx / CharacterSpacingUnitToPx;
-                layout1.SetCharacterSpacing(0f, em, 0f, new TextRange(0, (uint)text.Length));            }
+                layout1.SetCharacterSpacing(0f, em, 0f, new TextRange(0, (uint)"x1000r/min".Length));
+                _tachoUnitLayout1 = layout1;
+            }
         }
 
+        const float drawWidth = 220f;
+        const float drawHeight = 30f;
+        const float centerX = TachoX;
+        const float centerY = TachoY + (TachoR * 0.905f) - 5f - TachoUnitBaselineFix;
         float originalOpacity = brush.Opacity;
         try
         {
-            brush.Opacity = originalOpacity * opacity;
+            brush.Opacity = originalOpacity * 0.92f;
             target.DrawTextLayout(
-                new System.Numerics.Vector2(centerX - (width / 2f), centerY - (height / 2f)),
-                layout,
+                new System.Numerics.Vector2(centerX - (drawWidth / 2f), centerY - (drawHeight / 2f)),
+                _tachoUnitLayout,
                 brush);
         }
         finally
@@ -995,7 +954,7 @@ internal sealed class AltezzaScene : IDisposable
         if (now >= _voltNextJumpMs)
         {
             _voltTarget = NextDrift(0.42f);
-            _voltNextJumpMs = now + _random.Next(2200, 6800);
+            _voltNextJumpMs = now + Random.Shared.Next(2200, 6800);
         }
 
         // 水温表已改为与速度联动，不再需要随机漂移
@@ -1003,21 +962,16 @@ internal sealed class AltezzaScene : IDisposable
         _voltDrift += (_voltTarget - _voltDrift) * k;
     }
 
-    private float NextDrift(float amplitude)
+    private static float NextDrift(float amplitude)
     {
-        return (float)((_random.NextDouble() * 2.0) - 1.0) * amplitude;
+        return (float)((Random.Shared.NextDouble() * 2.0) - 1.0) * amplitude;
     }
 
     // ─────────────────────────── 公共工具 ───────────────────────────
 
     /// <summary>与原型 px() 一致：0° 指向正右方，顺时针增大（y 轴向下）。</summary>
     private static Vector2 PointOn(float cx, float cy, float radius, float angleDeg)
-    {
-        double radians = angleDeg * Math.PI / 180.0;
-        return new Vector2(
-            cx + (float)(radius * Math.Cos(radians)),
-            cy + (float)(radius * Math.Sin(radians)));
-    }
+        => HudDraw.PointOn(cx, cy, radius, angleDeg);
 
     /// <summary>
     /// 原型 gFace：中心偏左上、半径 1.36R 的径向渐变。
@@ -1140,53 +1094,130 @@ internal sealed class AltezzaScene : IDisposable
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
+        => _brushes.Get(target, color);
+
+    /// <summary>设备重建前由渲染线程失效资源；保留稳定档位、装饰瞬态与共享字体集合。</summary>
+    internal void InvalidateDeviceResources()
     {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
+        _tachoUnitLayout1?.Dispose();
+        _tachoUnitLayout1 = null;
+        _tachoUnitLayout?.Dispose();
+        _tachoUnitLayout = null;
 
-        if (!_brushCache.TryGetValue(key, out ID2D1SolidColorBrush? brush))
-        {
-            brush = target.CreateSolidColorBrush(color);
-            _brushCache[key] = brush;
-        }
+        _tachoFaceBrush?.Dispose();
+        _tachoFaceBrush = null;
+        _speedoFaceBrush?.Dispose();
+        _speedoFaceBrush = null;
+        _silverBrush?.Dispose();
+        _silverBrush = null;
+        _lcdBrush?.Dispose();
+        _lcdBrush = null;
+        _teethGeometry?.Dispose();
+        _teethGeometry = null;
+        _tempWaveUpper?.Dispose();
+        _tempWaveUpper = null;
+        _tempWaveLower?.Dispose();
+        _tempWaveLower = null;
+        _roundStroke?.Dispose();
+        _roundStroke = null;
+        _flatStroke?.Dispose();
+        _flatStroke = null;
 
-        return brush;
+        _brushes.Invalidate();
+
+        _glyphs.Dispose();
+        _glyphs = new AltezzaGlyphCache();
+
+        _tachoNumFormat?.Dispose();
+        _tachoNumFormat = null;
+        _tachoUnitFormat?.Dispose();
+        _tachoUnitFormat = null;
+        _mphNumFormat?.Dispose();
+        _mphNumFormat = null;
+        _kmhNumFormat?.Dispose();
+        _kmhNumFormat = null;
+        _mphUnitFormat?.Dispose();
+        _mphUnitFormat = null;
+        _kmhUnitFormat?.Dispose();
+        _kmhUnitFormat = null;
+        _gearFormat?.Dispose();
+        _gearFormat = null;
+        _subNumFormat?.Dispose();
+        _subNumFormat = null;
+        _subNumSmallFormat?.Dispose();
+        _subNumSmallFormat = null;
+        _subLabelFormat?.Dispose();
+        _subLabelFormat = null;
+        _subLabelSmallFormat?.Dispose();
+        _subLabelSmallFormat = null;
+        _boostCaptionFormat?.Dispose();
+        _boostCaptionFormat = null;
+        _boostUnitFormat?.Dispose();
+        _boostUnitFormat = null;
     }
 
     public void Dispose()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushCache.Values)
+        if (_disposed)
         {
-            brush.Dispose();
+            return;
         }
 
-        _brushCache.Clear();
+        _disposed = true;
+
+        _tachoUnitLayout1?.Dispose();
+        _tachoUnitLayout1 = null;
+        _tachoUnitLayout?.Dispose();
+        _tachoUnitLayout = null;
 
         _tachoFaceBrush?.Dispose();
+        _tachoFaceBrush = null;
         _speedoFaceBrush?.Dispose();
+        _speedoFaceBrush = null;
         _silverBrush?.Dispose();
+        _silverBrush = null;
         _lcdBrush?.Dispose();
+        _lcdBrush = null;
         _teethGeometry?.Dispose();
+        _teethGeometry = null;
         _tempWaveUpper?.Dispose();
+        _tempWaveUpper = null;
         _tempWaveLower?.Dispose();
+        _tempWaveLower = null;
         _roundStroke?.Dispose();
+        _roundStroke = null;
         _flatStroke?.Dispose();
+        _flatStroke = null;
+
+        _brushes.Invalidate();
+
         _glyphs.Dispose();
 
         _tachoNumFormat?.Dispose();
+        _tachoNumFormat = null;
         _tachoUnitFormat?.Dispose();
+        _tachoUnitFormat = null;
         _mphNumFormat?.Dispose();
+        _mphNumFormat = null;
         _kmhNumFormat?.Dispose();
+        _kmhNumFormat = null;
         _mphUnitFormat?.Dispose();
+        _mphUnitFormat = null;
         _kmhUnitFormat?.Dispose();
+        _kmhUnitFormat = null;
         _gearFormat?.Dispose();
+        _gearFormat = null;
         _subNumFormat?.Dispose();
+        _subNumFormat = null;
         _subNumSmallFormat?.Dispose();
+        _subNumSmallFormat = null;
         _subLabelFormat?.Dispose();
+        _subLabelFormat = null;
         _subLabelSmallFormat?.Dispose();
+        _subLabelSmallFormat = null;
         _boostCaptionFormat?.Dispose();
+        _boostCaptionFormat = null;
         _boostUnitFormat?.Dispose();
+        _boostUnitFormat = null;
     }
 }

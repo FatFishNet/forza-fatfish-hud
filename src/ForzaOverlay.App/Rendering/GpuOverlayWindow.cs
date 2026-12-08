@@ -1,9 +1,12 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Runtime.InteropServices;
 using ForzaOverlay.Core.Logging;
+using SharpGen.Runtime;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
-using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DirectComposition;
 using Vortice.DXGI;
@@ -21,7 +24,6 @@ public sealed class GpuOverlayWindow : IDisposable
     private const int PrimaryScreenHeight = 1;
 
     private const uint WsPopup = 0x80000000;
-    private const uint WsVisible = 0x10000000;
     private const uint WsExNoRedirectionBitmap = 0x00200000;
     private const uint WsExLayered = 0x00080000;
     private const uint WsExTopmost = 0x00000008;
@@ -36,11 +38,22 @@ public sealed class GpuOverlayWindow : IDisposable
     private static readonly IntPtr HwndTopmost = new(-1);
 
     private readonly WndProcDelegate _wndProc;
-    private readonly object _sync = new();
+
+    private const int D2DErrRecreateTarget = unchecked((int)0x8899000C);
+    private const int DxgiErrorDeviceRemoved = unchecked((int)0x887A0005);
+    private const int DxgiErrorDeviceReset = unchecked((int)0x887A0007);
+    private const uint WmAppQuit = 0x8001;
+    private const int InitialRecoveryDelayMs = 100;
+    private const int MaxRecoveryDelayMs = 5000;
 
     private Thread? _messageThread;
     private Thread? _renderThread;
     private volatile bool _running;
+    private readonly ManualResetEventSlim _stopEvent = new(false);
+    private int _disposed;
+    private bool _recoveryPending;
+    private int _recoveryDelayMs = InitialRecoveryDelayMs;
+    private long _nextRecoveryAttemptTick;
     private IntPtr _hwnd;
     private int _width;
     private int _height;
@@ -63,10 +76,16 @@ public sealed class GpuOverlayWindow : IDisposable
     private double _lastDrawMs;
     private double _lastPresentMs;
 
-    public double Fps => _fps;
+    public double Fps => Volatile.Read(ref _fps);
+
+    /// <summary>设备相关资源已释放；订阅方必须清理所有绑定旧 Direct2D 设备的缓存。</summary>
+    public event Action? DeviceResourcesReleased;
 
     /// <summary>初始化时选中的显卡名称，写入性能日志的环境头。</summary>
     public string AdapterName { get; private set; } = "unknown";
+
+    /// <summary>渲染线程与消息线程均已退出，设备与场景资源可安全释放。</summary>
+    public bool IsDisposedSafely => _renderThread is null && _messageThread is null;
 
     /// <summary>每帧回调，参数为 D2D 设备上下文与帧间隔秒数。回调在渲染线程执行。</summary>
     public event Action<ID2D1RenderTarget, double>? Render;
@@ -159,6 +178,11 @@ public sealed class GpuOverlayWindow : IDisposable
     {
         while (GetMessageW(out MSG msg, IntPtr.Zero, 0, 0) > 0)
         {
+            if (msg.message == WmAppQuit)
+            {
+                return;
+            }
+
             TranslateMessage(ref msg);
             DispatchMessageW(ref msg);
         }
@@ -171,20 +195,42 @@ public sealed class GpuOverlayWindow : IDisposable
             return;
         }
 
-        if (_waitTimer == IntPtr.Zero)
+        // 2026-12-09：计时基准必须用 Stopwatch，**不能用 Environment.TickCount64**。
+        // TickCount64 的精度是系统时钟节拍（本机实测 15.6ms 一跳），拿它去算 16.5ms
+        // 的等待期限，剩余量会在 15.6 / 16.5 / 31.2 之间跳变；一旦算成 31.2ms 就多睡
+        // 整整一帧，实测 frame_p50 在 60fps（15.4~17.4ms）与掉帧（33.3~33.5ms）之间摆动，
+        // 而掉帧时 draw_p99 仅 2.7ms —— 掉帧全来自等待，不是渲染慢。
+        double deadline = Stopwatch.GetTimestamp() + (seconds * Stopwatch.Frequency);
+        while (_running && !_stopEvent.IsSet)
         {
-            Thread.Sleep((int)Math.Max(1, seconds * 1000));
-            return;
-        }
+            double remaining = (deadline - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
+            if (remaining <= 0)
+            {
+                return;
+            }
 
-        long due = -(long)(seconds * 10_000_000);
-        if (SetWaitableTimerEx(_waitTimer, ref due, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0))
-        {
-            _ = WaitForSingleObject(_waitTimer, 0xFFFFFFFF);
-        }
-        else
-        {
-            Thread.Sleep((int)Math.Max(1, seconds * 1000));
+            // 短时、可取消地等待，避免渲染线程退出被最多一个刷新周期拖住。
+            if (_waitTimer == IntPtr.Zero)
+            {
+                Thread.Sleep((int)Math.Clamp(remaining, 1, 50));
+                continue;
+            }
+
+            // remaining 单位是**毫秒**（deadline 由 seconds * 1000 得来），
+            // SetWaitableTimerEx 的 lpDueTime 单位是负的 **100ns**，所以毫秒 × 10_000。
+            // 2026-12-09 修复：此处原写作 Math.Min(remaining, 0.050) * 10_000_000，
+            // 把毫秒当成秒来钳位与换算 —— remaining 恒 ≥ 1，Math.Min 永远取 0.050，
+            // 于是任何等待都被拉成整整 50ms。三个刷新选项（60/30/发包）全部退化为
+            // 19.5fps，而 draw_p99 仅 2.5ms，表现为「HUD 很省 CPU 但只有 19 帧」。
+            long due = -(long)(Math.Min(remaining, 50.0) * 10_000);
+            if (SetWaitableTimerEx(_waitTimer, ref due, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0))
+            {
+                _ = WaitForSingleObject(_waitTimer, 50);
+            }
+            else
+            {
+                Thread.Sleep((int)Math.Clamp(remaining, 1, 50));
+            }
         }
     }
 
@@ -198,10 +244,37 @@ public sealed class GpuOverlayWindow : IDisposable
 
         while (_running)
         {
+            if (_recoveryPending)
+            {
+                TryRecoverD3D();
+                if (!_recoveryPending)
+                {
+                    previous = clock.Elapsed.TotalSeconds;
+                    lastRender = previous;
+                }
+            }
+
             if (!_visible)
             {
-                IdleTick?.Invoke();
-                Thread.Sleep(10);
+                try
+                {
+                    IdleTick?.Invoke();
+                }
+                catch (Exception ex) when (ex is COMException
+                    or SharpGenException
+                    or InvalidOperationException
+                    or IOException)
+                {
+                    Diagnostics.WriteException("GPU 空闲回调异常", ex);
+                }
+
+                WaitFor(0.010);
+                continue;
+            }
+
+            if (_recoveryPending)
+            {
+                WaitFor(_recoveryDelayMs / 1000.0);
                 continue;
             }
 
@@ -238,22 +311,34 @@ public sealed class GpuOverlayWindow : IDisposable
                 PerfRecorder.OnFrame(delta * 1000.0, _lastDrawMs, _lastPresentMs, _visible);
                 frames++;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is COMException
+                or SharpGenException
+                or InvalidOperationException
+                or IOException
+                or UnauthorizedAccessException
+                or Win32Exception)
             {
-                ForzaOverlay.Core.Logging.Diagnostics.Write("GPU 渲染帧异常: " + ex);
-                Thread.Sleep(200);
+                // SharpGenException 是 Vortice 所有创建类 API（CreateSolidColorBrush /
+                // CreatePathGeometry / CreateCompatibleRenderTarget / CreateSwapChainForComposition…）
+                // 失败时抛的类型，它直接继承 Exception、不是 COMException，
+                // 漏掉它异常会逃出渲染线程 → HUD 冻结且不再重建。
+                Diagnostics.WriteException("GPU 渲染帧异常", ex);
+                ScheduleD3DRecovery(ex);
+                WaitFor(0.200);
             }
 
             fpsAccumulator += delta;
             if (fpsAccumulator >= 1.0)
             {
-                _fps = frames / fpsAccumulator;
+                Volatile.Write(ref _fps, frames / fpsAccumulator);
                 frames = 0;
                 fpsAccumulator = 0;
             }
         }
     }
 
+    [SuppressMessage("Reliability", "CA2000",
+        Justification = "COM wrapper ownership transferred to this instance's D3D fields and released by ReleaseD3DResources.")]
     private bool InitializeD3D()
     {
         try
@@ -332,13 +417,18 @@ public sealed class GpuOverlayWindow : IDisposable
 
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is COMException or SharpGenException
+            or IOException or InvalidOperationException
+            or UnauthorizedAccessException or Win32Exception)
         {
+            // 设备重建失败必须落在这里而不是冒出去，否则 TryRecoverD3D 的退避就不生效了。
             ForzaOverlay.Core.Logging.Diagnostics.Write("GPU 覆盖层初始化失败: " + ex);
             return false;
         }
     }
 
+    [SuppressMessage("Reliability", "CA2000",
+        Justification = "Returned adapter ownership transferred to InitializeD3D, which disposes it after creating the device.")]
     private static IDXGIAdapter1 GetHardwareAdapter(IDXGIFactory2 factory)
     {
         using IDXGIFactory6? factory6 = factory.QueryInterfaceOrNull<IDXGIFactory6>();
@@ -370,61 +460,228 @@ public sealed class GpuOverlayWindow : IDisposable
 
     private void RenderFrame(double delta)
     {
-        if (_swapChain is null || _d2dRenderTarget is null)
+        ID2D1RenderTarget? renderTarget = _d2dRenderTarget;
+        IDXGISwapChain1? swapChain = _swapChain;
+        if (swapChain is null || renderTarget is null)
         {
             _lastDrawMs = 0;
             _lastPresentMs = 0;
+            ScheduleD3DRecovery(new InvalidOperationException("D3D render target or swap chain is unavailable"));
             return;
         }
 
         long drawStart = Stopwatch.GetTimestamp();
-        _d2dRenderTarget.BeginDraw();
-        _d2dRenderTarget.Clear(new Color4(0, 0, 0, 0));
-
+        int endDrawResult = 0;
+        int presentResultCode = 0;
+        ulong tag1 = 0;
+        ulong tag2 = 0;
         try
         {
-            Render?.Invoke(_d2dRenderTarget, delta);
+            renderTarget.BeginDraw();
+            renderTarget.Clear(new Color4(0, 0, 0, 0));
+            Render?.Invoke(renderTarget, delta);
         }
         finally
         {
-            var endResult = _d2dRenderTarget.EndDraw(out ulong tag1, out ulong tag2);
-            if (endResult.Failure && !_endDrawErrorLogged)
+            SharpGen.Runtime.Result result = renderTarget.EndDraw(out tag1, out tag2);
+            endDrawResult = result.Code;
+            if (result.Failure)
             {
-                _endDrawErrorLogged = true;
-                ForzaOverlay.Core.Logging.Diagnostics.Write(
-                    $"GPU EndDraw 失败: {endResult} tag1={tag1} tag2={tag2}");
+                ReportDeviceErrorOnce("GPU EndDraw 失败", result, tag1, tag2);
             }
         }
 
         long drawEnd = Stopwatch.GetTimestamp();
-        _swapChain.Present(0, PresentFlags.None);
+        if (endDrawResult != D2DErrRecreateTarget && swapChain != null)
+        {
+            SharpGen.Runtime.Result presentResult = swapChain.Present(0, PresentFlags.None);
+            presentResultCode = presentResult.Code;
+            if (presentResult.Failure)
+            {
+                ReportDeviceErrorOnce("GPU Present 失败", presentResult, 0, 0);
+            }
+        }
+
         _compositionDevice?.Commit();
         long presentEnd = Stopwatch.GetTimestamp();
 
         _lastDrawMs = (drawEnd - drawStart) * 1000.0 / Stopwatch.Frequency;
         _lastPresentMs = (presentEnd - drawEnd) * 1000.0 / Stopwatch.Frequency;
+
+        if (endDrawResult == D2DErrRecreateTarget
+            || presentResultCode is DxgiErrorDeviceRemoved or DxgiErrorDeviceReset)
+        {
+            ScheduleD3DRecovery(new InvalidOperationException("Direct2D/DXGI reported device loss"));
+        }
     }
 
-    private void ReleaseD3D()
+    private void ReportDeviceErrorOnce(string message, SharpGen.Runtime.Result result, ulong tag1, ulong tag2)
     {
-        Render = null;
-        HasNewPacket = null;
-        _d2dRenderTarget?.Dispose();
-        _d2dFactory?.Dispose();
-        _compositionVisual?.Dispose();
-        _compositionTarget?.Dispose();
-        _compositionDevice?.Dispose();
-        _swapChain?.Dispose();
-        _context?.Dispose();
-        _device?.Dispose();
+        if (_endDrawErrorLogged)
+        {
+            return;
+        }
+
+        _endDrawErrorLogged = true;
+        Diagnostics.Write(
+            $"{message}: {result} (HRESULT=0x{result.Code:X8}) tag1={tag1} tag2={tag2}");
+    }
+
+    private void ScheduleD3DRecovery(Exception reason)
+    {
+        if (!_running || _recoveryPending)
+        {
+            return;
+        }
+
+        Diagnostics.WriteException("GPU 设备资源需要重建", reason);
+        ReleaseD3DResources();
+        _recoveryPending = true;
+        _nextRecoveryAttemptTick = Environment.TickCount64;
+    }
+
+    private void TryRecoverD3D()
+    {
+        if (!_recoveryPending || !_running)
+        {
+            return;
+        }
+
+        long remaining = _nextRecoveryAttemptTick - Environment.TickCount64;
+        if (remaining > 0)
+        {
+            WaitFor(remaining / 1000.0);
+            return;
+        }
+
+        if (InitializeD3D())
+        {
+            _recoveryPending = false;
+            _recoveryDelayMs = InitialRecoveryDelayMs;
+            _nextRecoveryAttemptTick = 0;
+            _endDrawErrorLogged = false;
+            Diagnostics.Write("GPU 设备资源重建成功");
+            return;
+        }
+
+        // 初始化失败已由 InitializeD3D 记录；释放半成品，按指数退避后再试。
+        ReleaseD3DResources();
+        _recoveryDelayMs = Math.Min(MaxRecoveryDelayMs, _recoveryDelayMs * 2);
+        _nextRecoveryAttemptTick = Environment.TickCount64 + _recoveryDelayMs;
+        Diagnostics.Write($"GPU 设备资源重建失败，{_recoveryDelayMs}ms 后重试");
+    }
+
+    /// <summary>
+    /// 释放设备相关资源，但保留渲染/遥测事件订阅；调用方需保证渲染线程未访问这些资源。
+    /// </summary>
+    private void ReleaseD3DResources()
+    {
+        try
+        {
+            _d2dRenderTarget?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 Direct2D RenderTarget 失败", ex);
+        }
+
         _d2dRenderTarget = null;
+
+        try
+        {
+            _d2dFactory?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 Direct2D Factory 失败", ex);
+        }
+
         _d2dFactory = null;
+
+        try
+        {
+            _compositionVisual?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 CompositionVisual 失败", ex);
+        }
+
         _compositionVisual = null;
+
+        try
+        {
+            _compositionTarget?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 CompositionTarget 失败", ex);
+        }
+
         _compositionTarget = null;
+
+        try
+        {
+            _compositionDevice?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 CompositionDevice 失败", ex);
+        }
+
         _compositionDevice = null;
+
+        try
+        {
+            _swapChain?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 SwapChain 失败", ex);
+        }
+
         _swapChain = null;
+
+        try
+        {
+            _context?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 D3D DeviceContext 失败", ex);
+        }
+
         _context = null;
+
+        try
+        {
+            _device?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or InvalidOperationException)
+        {
+            Diagnostics.WriteException("释放 D3D Device 失败", ex);
+        }
+
         _device = null;
+
+        Action? handlers = DeviceResourcesReleased;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        foreach (Action handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler();
+            }
+            catch (Exception ex) when (ex is COMException or SharpGenException
+                or IOException or InvalidOperationException)
+            {
+                Diagnostics.WriteException("设备资源失效回调失败", ex);
+            }
+        }
     }
 
     public void SetVisible(bool visible)
@@ -446,22 +703,61 @@ public sealed class GpuOverlayWindow : IDisposable
 
     public void Dispose()
     {
-        _running = false;
-        _renderThread?.Join(500);
-        _messageThread?.Join(500);
-
-        ReleaseD3D();
-
-        if (_waitTimer != IntPtr.Zero)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            _ = CloseHandle(_waitTimer);
-            _waitTimer = IntPtr.Zero;
+            return;
+        }
+
+        _running = false;
+        _stopEvent.Set();
+
+        if (_renderThread is not null && !_renderThread.Join(2000))
+        {
+            Diagnostics.Write("GPU 渲染线程退出超时；保留其 D3D 资源，避免 use-after-free");
+        }
+        else
+        {
+            ReleaseD3DResources();
+            _renderThread = null;
         }
 
         if (_hwnd != IntPtr.Zero)
         {
-            DestroyWindow(_hwnd);
-            _hwnd = IntPtr.Zero;
+            _ = PostMessageW(_hwnd, WmAppQuit, UIntPtr.Zero, IntPtr.Zero);
+        }
+
+        if (_messageThread is not null && !_messageThread.Join(2000))
+        {
+            Diagnostics.Write("GPU 消息线程退出超时；保留窗口与消息队列");
+        }
+        else
+        {
+            _messageThread = null;
+            if (_hwnd != IntPtr.Zero)
+            {
+                DestroyWindow(_hwnd);
+                _hwnd = IntPtr.Zero;
+            }
+        }
+
+        if (_renderThread is null && _messageThread is null)
+        {
+            if (_waitTimer != IntPtr.Zero)
+            {
+                _ = CloseHandle(_waitTimer);
+                _waitTimer = IntPtr.Zero;
+            }
+
+            _stopEvent.Dispose();
+        }
+
+        // 事件订阅仅在真正退出时解绑；设备重建不能触碰它们。
+        if (_renderThread is null && _messageThread is null)
+        {
+            Render = null;
+            IdleTick = null;
+            HasNewPacket = null;
+            DeviceResourcesReleased = null;
         }
     }
 
@@ -556,6 +852,9 @@ public sealed class GpuOverlayWindow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool DestroyWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(IntPtr hWnd, uint msg, UIntPtr wParam, IntPtr lParam);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? name);

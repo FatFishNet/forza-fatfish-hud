@@ -209,7 +209,8 @@ internal sealed class DriftChainScene : IDisposable
     private IDWriteTextFormat? _kmhFormat;
     private IDWriteTextFormat? _boostTextFormat;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearFormatter = new(neutralIsN: true, initialGear: 0);
 
     /// <summary>
     /// 渐变弧**完整段**的几何缓存（48 个槽位，未用到的保持 null）。
@@ -227,6 +228,12 @@ internal sealed class DriftChainScene : IDisposable
     private ID2D1StrokeStyle? _roundStroke;
     private ID2D1StrokeStyle? _flatStroke;
 
+    // 恒定角弧缓存：主底轨与增压底轨。动态端点仍每帧现建。
+    private ID2D1PathGeometry? _trackGeometry;
+    private ID2D1PathGeometry? _boostTrackGeometry;
+
+    private bool _disposed;
+
     /// <summary>换挡闪光强度 0~1，随帧衰减。驱动档位放大 + 辉光 + 方向箭头。</summary>
     private float _flash;
 
@@ -235,8 +242,6 @@ internal sealed class DriftChainScene : IDisposable
 
     /// <summary>上一帧档位，用于判断换挡；<c>int.MinValue</c> 表示还没有效样本。</summary>
     private int _lastGear = int.MinValue;
-
-    private string _stableGearText = "N";
 
     /// <summary>
     /// 增压数字的字符格宽度（符号 / 数字 / 小数点 / 两位数字），构造期按字体实测填。
@@ -253,7 +258,7 @@ internal sealed class DriftChainScene : IDisposable
     {
         _dwrite = dwrite;
         _fonts = customFonts;
-        _family = FindFamilyName(customFonts) ?? "Rajdhani";
+        _family = HudDraw.ResolveFamilyName(customFonts, HudDraw.BasicNumberFontCandidates) ?? "Rajdhani";
 
         _tickNumFormat = CreateFormat(TickNumSize, FontWeight.Bold);
         _rpmLabelFormat = CreateFormat(RpmLabelSize, FontWeight.SemiBold);
@@ -265,7 +270,7 @@ internal sealed class DriftChainScene : IDisposable
     }
 
     /// <summary>
-    /// 建文字格式。**只允许在构造期调用** —— 每帧新建 IDWriteTextFormat 会持续分配，
+    /// 建文字格式。只在构造或设备重建后调用 —— 每帧新建 IDWriteTextFormat 会持续分配，
     /// 动态字号（换挡放大）改用 Matrix3x2 变换缩放，不再重建格式。
     /// </summary>
     private IDWriteTextFormat? CreateFormat(float size, FontWeight weight)
@@ -286,6 +291,23 @@ internal sealed class DriftChainScene : IDisposable
         return format;
     }
 
+    /// <summary>设备重建后懒建文字格式；正常帧不重复创建。</summary>
+    private void EnsureTextFormats()
+    {
+        if (_dwrite is null || _tickNumFormat is not null)
+        {
+            return;
+        }
+
+        _tickNumFormat = CreateFormat(TickNumSize, FontWeight.Bold);
+        _rpmLabelFormat = CreateFormat(RpmLabelSize, FontWeight.SemiBold);
+        _gearNumberFormat = CreateFormat(GearNumberSize, FontWeight.Bold);
+        _speedFormat = CreateFormat(SpeedSize, FontWeight.Bold);
+        _kmhFormat = CreateFormat(KmhSize, FontWeight.Bold);
+        _boostTextFormat = CreateFormat(BoostTextSize, FontWeight.Bold);
+        MeasureBoostRow();
+    }
+
     /// <summary>
     /// 量出增压读数一整行各段的宽度，构造期算一次。
     /// 与极简弧环同一套做法：数字格取 0~9 里最宽的、符号格取 +/- 里较宽的、小数点单独一格。
@@ -303,26 +325,6 @@ internal sealed class DriftChainScene : IDisposable
         _boostCells = HudDraw.BuildSignedCells(_dwrite, _boostTextFormat, HudDraw.BoostDecimals, BoostTextSize);
     }
 
-    /// <summary>在内置字体集合里找 Rajdhani；名字可能带字重后缀。</summary>
-    private static string? FindFamilyName(IDWriteFontCollection? collection)
-    {
-        if (collection is null)
-        {
-            return null;
-        }
-
-        string[] candidates = ["Rajdhani", "Rajdhani SemiBold", "Rajdhani-SemiBold"];
-        foreach (string candidate in candidates)
-        {
-            if (collection.FindFamilyName(candidate, out _))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
     internal void Draw(
         ID2D1RenderTarget target,
         HudModuleLayout layout,
@@ -330,6 +332,7 @@ internal sealed class DriftChainScene : IDisposable
         bool hasPacket,
         ShiftPointLearner learner,
         float maxRpm,
+        bool hasBoost,
         bool useLearnedRedline,
         int viewportX,
         int viewportY,
@@ -337,16 +340,25 @@ internal sealed class DriftChainScene : IDisposable
         int viewportHeight,
         double deltaSeconds)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.26f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRatio = ResolveRedlineRatio(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = HudDraw.RedlineRatio(learner, in packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
 
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
-        float boostValue = hasPacket ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
+        // 判为无增压车（自吸）时增压恒为 0.00 —— 游戏对自吸车填的是垃圾值
+        // （实测 −1.01 bar ≈ −14.65 psi，比绝对真空还深，物理上不成立）。
+        float boostValue = hasPacket && hasBoost ? Math.Clamp(packet.BoostBar, BoostMin, BoostMax) : 0f;
 
         AdvanceFlash(hasPacket ? packet.GearNumber : int.MinValue, deltaSeconds);
 
@@ -364,46 +376,6 @@ internal sealed class DriftChainScene : IDisposable
         DrawBoostText(target, boostValue, hasPacket);
 
         target.Transform = caller;
-    }
-
-    /// <summary>
-    /// 转速量程：按千转向上取整（7500→8 千转），夹在 4~16 之间。
-    /// 原型写死 9000，但接遥测必须自适应 —— 否则 8 千转的车刻度只走到 88%，
-    /// 而 16 千转的车会爆表。与 ES / 咬地鲨 / 极简弧环各自维护一份。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    /// <summary>
-    /// 红区起点比例（**占表盘量程 spanRpm**，可直接当弧比例用）。
-    /// <para>
-    /// learner 返回的是「占 maxRpm」的比例，必须先乘 maxRpm 换成真实转速，再除以表盘量程 spanRpm。
-    /// 曾直接把 learner 的返回值当弧比例 —— 两个分母不同（maxRpm 通常是整千，spanRpm 是
-    /// 千转向上取整，如 9500 → 10000），红区会被抬高 (span−max)/max ≈ 5%。
-    /// 实测 9500 转车：learner 给 0.86（=8170 转），表盘却画在 86%（=8600 转），
-    /// 表现为「红区起点偏右、红区带比咬地鲨窄」。
-    /// 2026-11-28 用户实机对比发现，与 ES / 极简弧环 同一个 bug，只有咬地鲨写对了。
-    /// </para>
-    /// </summary>
-    private static float ResolveRedlineRatio(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket || !useLearnedRedline || spanRpm <= 1f)
-        {
-            return 0.75f;
-        }
-
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm) / spanRpm;
     }
 
     /// <summary>换挡闪光推进：档位变化时置 1，之后按原型速率衰减。</summary>
@@ -429,7 +401,7 @@ internal sealed class DriftChainScene : IDisposable
     /// <summary>底轨：整条 270° 的暗色圆环，压在渐变弧下面。</summary>
     private void DrawTrack(ID2D1RenderTarget target)
     {
-        DrawArc(target, RadialR, StartAngleDeg, StartAngleDeg + SweepDeg, TrackColor, RadialWidth, RoundStroke(target));
+        target.DrawGeometry(GetTrackGeometry(target), GetBrush(target, TrackColor), RadialWidth, RoundStroke(target));
     }
 
     /// <summary>
@@ -466,20 +438,18 @@ internal sealed class DriftChainScene : IDisposable
             // 全部现建的话每帧要建 48 个原生 PathGeometry，2 小时就是两千多万个，
             // 会把 D2D 分配器拖到持续抬高工作集（2026-11-27 实测首轮 +73.6MB）。
             bool complete = to >= (float)(i + 1) / GradientSegments;
-            ID2D1PathGeometry geometry = complete
-                ? GetSegmentGeometry(target, i)
-                : BuildArcGeometry(
+            if (complete)
+            {
+                target.DrawGeometry(GetSegmentGeometry(target, i), GetBrush(target, color), RadialWidth, stroke);
+            }
+            else
+            {
+                using ID2D1PathGeometry geometry = BuildArcGeometry(
                     target.Factory,
                     RadialR,
                     StartAngleDeg + (SweepDeg * from),
                     StartAngleDeg + (SweepDeg * to) + RadToDeg(0.006f));
-
-            target.DrawGeometry(geometry, GetBrush(target, color), RadialWidth, stroke);
-
-            // 缓存的那段留着；现建的用完必须还掉，否则原生对象泄漏。
-            if (!complete)
-            {
-                geometry.Dispose();
+                target.DrawGeometry(geometry, GetBrush(target, color), RadialWidth, stroke);
             }
         }
     }
@@ -586,7 +556,7 @@ internal sealed class DriftChainScene : IDisposable
     /// </summary>
     private void DrawBoostArc(ID2D1RenderTarget target, float boostValue)
     {
-        DrawArc(target, BoostR, BoostStartDeg, BoostEndDeg, new Color4(1f, 1f, 1f, 0.10f), BoostWidth, RoundStroke(target));
+        target.DrawGeometry(GetBoostTrackGeometry(target), GetBrush(target, new Color4(1f, 1f, 1f, 0.10f)), BoostWidth, RoundStroke(target));
 
         float zeroAngle = BoostStartDeg + ((BoostEndDeg - BoostStartDeg) * BoostZeroFraction);
         Vector2 zeroPoint = PointOn(BoostR, zeroAngle);
@@ -605,10 +575,50 @@ internal sealed class DriftChainScene : IDisposable
         }
     }
 
+    /// <summary>主底轨与增压底轨的角度恒定，按 D2D 工厂身份缓存几何。</summary>
+    private ID2D1PathGeometry GetTrackGeometry(ID2D1RenderTarget target)
+    {
+        return GetTrackGeometry(target, RadialR, StartAngleDeg, StartAngleDeg + SweepDeg, ref _trackGeometry);
+    }
+
+    /// <summary>增压底轨角度恒定，缓存复用；动态端点仍逐帧现建。</summary>
+    private ID2D1PathGeometry GetBoostTrackGeometry(ID2D1RenderTarget target)
+    {
+        return GetTrackGeometry(target, BoostR, BoostStartDeg, BoostEndDeg, ref _boostTrackGeometry);
+    }
+
+    private ID2D1PathGeometry GetTrackGeometry(
+        ID2D1RenderTarget target,
+        float radius,
+        float fromDeg,
+        float toDeg,
+        ref ID2D1PathGeometry? cached)
+    {
+        ID2D1Factory factory = target.Factory;
+        IntPtr factoryPointer = factory.NativePointer;
+        if (_segmentFactoryPointer != factoryPointer)
+        {
+            DisposeSegmentGeometries();
+            DisposeTrackGeometries();
+            _segmentFactoryPointer = factoryPointer;
+        }
+
+        cached ??= BuildAbsoluteArcGeometry(factory, Cx, Cy, radius, fromDeg, toDeg);
+        return cached;
+    }
+
+    private void DisposeTrackGeometries()
+    {
+        _trackGeometry?.Dispose();
+        _trackGeometry = null;
+        _boostTrackGeometry?.Dispose();
+        _boostTrackGeometry = null;
+    }
+
     /// <summary>中央档位（带换挡放大/辉光/方向箭头）与车速（定槽）。</summary>
     private void DrawGearAndSpeed(ID2D1RenderTarget target, in ForzaDataPacket packet, bool hasPacket)
     {
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearFormatter.Format(packet.GearNumber) : "N";
         float gearScale = 1f + (_flash * GearFlashGrow);
 
         // 放大用 Matrix3x2 绕档位中心缩放，不重建文字格式 —— 每帧新建 IDWriteTextFormat
@@ -677,7 +687,7 @@ internal sealed class DriftChainScene : IDisposable
         float ay = Cy + GearNumberDy;
         Color4 color = up ? ShiftUpColor : ShiftDownColor;
 
-        ID2D1PathGeometry geometry = target.Factory.CreatePathGeometry();
+        using ID2D1PathGeometry geometry = target.Factory.CreatePathGeometry();
         using (ID2D1GeometrySink sink = geometry.Open())
         {
             if (up)
@@ -698,7 +708,6 @@ internal sealed class DriftChainScene : IDisposable
         }
 
         target.FillGeometry(geometry, GetBrush(target, new Color4(color.R, color.G, color.B, _flash)));
-        geometry.Dispose();
     }
 
     /// <summary>
@@ -754,30 +763,9 @@ internal sealed class DriftChainScene : IDisposable
             18f);
     }
 
-    /// <summary>档位文案：-1→R、0→N、1..10 原样、11 是换挡瞬间，保持上一帧。</summary>
-    private string FormatGear(int gear)
-    {
-        string text = gear switch
-        {
-            11 => _stableGearText,
-            < 0 => "R",
-            0 => "N",
-            <= 10 => gear.ToString(CultureInfo.InvariantCulture),
-            _ => _stableGearText,
-        };
-
-        _stableGearText = text;
-        return text;
-    }
-
     /// <summary>极坐标 → 直角坐标。0° 正右、顺时针（y 向下），与咬地鲨 / ES / 极简弧环同系。</summary>
     private static Vector2 PointOn(float radius, float angleDeg)
-    {
-        double radians = angleDeg * Math.PI / 180.0;
-        return new Vector2(
-            Cx + (float)(radius * Math.Cos(radians)),
-            Cy + (float)(radius * Math.Sin(radians)));
-    }
+        => HudDraw.PointOn(Cx, Cy, radius, angleDeg);
 
     /// <summary>
     /// 画一段圆弧。起止角都是度，按 <see cref="PointOn"/> 的角度制；
@@ -810,13 +798,20 @@ internal sealed class DriftChainScene : IDisposable
         float radius,
         float fromDeg,
         float toDeg)
+        => BuildAbsoluteArcGeometry(factory, Cx, Cy, radius, fromDeg, toDeg);
+
+    private static ID2D1PathGeometry BuildAbsoluteArcGeometry(
+        ID2D1Factory factory,
+        float cx,
+        float cy,
+        float radius,
+        float fromDeg,
+        float toDeg)
     {
         bool clockwise = toDeg >= fromDeg;
         float span = Math.Abs(toDeg - fromDeg);
-        SweepDirection direction = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise;
-
-        Vector2 start = PointOn(radius, fromDeg);
-        Vector2 end = PointOn(radius, toDeg);
+        Vector2 start = HudDraw.PointOn(cx, cy, radius, fromDeg);
+        Vector2 end = HudDraw.PointOn(cx, cy, radius, toDeg);
 
         ID2D1PathGeometry geometry = factory.CreatePathGeometry();
         using (ID2D1GeometrySink sink = geometry.Open())
@@ -825,9 +820,9 @@ internal sealed class DriftChainScene : IDisposable
             sink.AddArc(new ArcSegment
             {
                 Point = end,
-                Size = new Vortice.Mathematics.Size(radius, radius),
+                Size = new Size(radius, radius),
                 RotationAngle = 0f,
-                SweepDirection = direction,
+                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
                 ArcSize = span > 180f ? ArcSize.Large : ArcSize.Small,
             });
             sink.EndFigure(FigureEnd.Open);
@@ -887,20 +882,7 @@ internal sealed class DriftChainScene : IDisposable
     }
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (!_brushes.TryGetValue(key, out ID2D1SolidColorBrush? brush))
-        {
-            brush = target.CreateSolidColorBrush(color);
-            _brushes[key] = brush;
-        }
-
-        return brush;
-    }
+        => _brushes.Get(target, color);
 
     private ID2D1StrokeStyle RoundStroke(ID2D1RenderTarget target)
     {
@@ -1007,34 +989,68 @@ internal sealed class DriftChainScene : IDisposable
 
     /// <summary>返回同色但换一个 alpha 的颜色副本（原型在颜色之外还乘一层透明度）。</summary>
     private static Color4 WithAlpha(Color4 color, float alpha)
-    {
-        return new Color4(color.R, color.G, color.B, alpha);
-    }
+        => HudDraw.WithAlpha(color, alpha);
 
     private static float RadToDeg(float radians)
+        => HudDraw.Degrees(radians);
+
+    /// <summary>设备重建前由渲染线程失效资源；保留稳定档位、闪光与共享字体集合。</summary>
+    internal void InvalidateDeviceResources()
     {
-        return radians * 180f / (float)Math.PI;
+        _tickNumFormat?.Dispose();
+        _tickNumFormat = null;
+        _rpmLabelFormat?.Dispose();
+        _rpmLabelFormat = null;
+        _gearNumberFormat?.Dispose();
+        _gearNumberFormat = null;
+        _speedFormat?.Dispose();
+        _speedFormat = null;
+        _kmhFormat?.Dispose();
+        _kmhFormat = null;
+        _boostTextFormat?.Dispose();
+        _boostTextFormat = null;
+        _roundStroke?.Dispose();
+        _roundStroke = null;
+        _flatStroke?.Dispose();
+        _flatStroke = null;
+
+        DisposeSegmentGeometries();
+        DisposeTrackGeometries();
+        _segmentFactoryPointer = IntPtr.Zero;
+
+        _brushes.Invalidate();
     }
 
     public void Dispose()
     {
-        _tickNumFormat?.Dispose();
-        _rpmLabelFormat?.Dispose();
-        _gearNumberFormat?.Dispose();
-        _speedFormat?.Dispose();
-        _kmhFormat?.Dispose();
-        _boostTextFormat?.Dispose();
-        _roundStroke?.Dispose();
-        _flatStroke?.Dispose();
-
-        DisposeSegmentGeometries();
-        _segmentFactoryPointer = IntPtr.Zero;
-
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
+        if (_disposed)
         {
-            brush.Dispose();
+            return;
         }
 
-        _brushes.Clear();
+        _disposed = true;
+
+        _tickNumFormat?.Dispose();
+        _tickNumFormat = null;
+        _rpmLabelFormat?.Dispose();
+        _rpmLabelFormat = null;
+        _gearNumberFormat?.Dispose();
+        _gearNumberFormat = null;
+        _speedFormat?.Dispose();
+        _speedFormat = null;
+        _kmhFormat?.Dispose();
+        _kmhFormat = null;
+        _boostTextFormat?.Dispose();
+        _boostTextFormat = null;
+        _roundStroke?.Dispose();
+        _roundStroke = null;
+        _flatStroke?.Dispose();
+        _flatStroke = null;
+
+        DisposeSegmentGeometries();
+        DisposeTrackGeometries();
+        _segmentFactoryPointer = IntPtr.Zero;
+
+        _brushes.Invalidate();
     }
 }

@@ -43,11 +43,6 @@ internal sealed class EsScene : IDisposable
     private const float Scale = 0.47f;
 
     /// <summary>
-    /// 原型**半径/长度** → 本场景长度。半径不涉及圆心偏移，直接乘 <see cref="Scale"/> 即可。
-    /// </summary>
-    private static float R(float protoLength) => protoLength * Scale;
-
-    /// <summary>
     /// 原型**坐标** → 本场景坐标。**必须以圆心 (500,500) 为基准**，
     /// 不能写成 <c>proto * Scale</c> —— 那等价于把圆心也缩到了 235。
     /// 2026-11-21 踩过：指针端点因此短了 15px、<c>x1000r/min</c> 位置偏了 265px。
@@ -202,8 +197,8 @@ internal sealed class EsScene : IDisposable
     private const float HubR = 11f * Scale;
 
     /// <summary>
-    /// 转速映射：0 在 90°（正下），全程 <see cref="TachoSweepDeg"/>，量程内每千转 36°。
-    /// 量程由 <see cref="ResolveTachoSpan"/> 按千转向上取整，所以 S 由 span 推导，不写死。
+    /// 转速映射：0 在 90°（正下），全程 <see cref="SweepDeg"/>，量程内每千转 36°。
+    /// 量程由 <see cref="HudDraw.TachoSpan"/> 按千转向上取整，所以 S 由 span 推导，不写死。
     /// </summary>
     private const float TachoAngleStart = 90f;
 
@@ -231,19 +226,34 @@ internal sealed class EsScene : IDisposable
     private IDWriteTextFormat? _kmhFormat;
     private IDWriteTextFormat? _gearFormat;
 
+    private readonly HudBrushCache _brushes = new();
+    private readonly GearTextFormatter _gearFormatter = new(neutralIsN: true, initialGear: 0);
+
     private ID2D1PathGeometry? _dotsGeometry;
     private ID2D1PathGeometry? _redDotsGeometry;
-    private float _dotsGeometrySpan = -1f;
-    private float _dotsGeometryRatio = -1f;
+    private int _dotsGeometryGeneration;
+    private int _dotsGeometrySpan;
+    private nint _dotsFactoryPointer;
+    private int _redDotCount = -1;
+    private ID2D1PathGeometry? _purpleArcGeometry;
 
-    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = [];
+    // 指针三角只随常量尺寸变化；几何由 D2D 工厂拥有，换工厂时必须整批作废。
+    private ID2D1PathGeometry? _needleHalo1;
+    private ID2D1PathGeometry? _needleHalo2;
+    private ID2D1PathGeometry? _needleHalo3;
+    private ID2D1PathGeometry? _needleGlow;
+    private ID2D1PathGeometry? _needleBody;
+    private nint _needleFactoryPointer;
+    private nint _purpleArcFactoryPointer;
+
+    private static readonly float[] PurpleEdgeAngles = [PurpleStartDeg, PurpleEndDeg];
 
     // 渐变画刷：与咬地鲨同一套「首次用时创建、字段缓存、Dispose 释放」的做法
     private ID2D1LinearGradientBrush? _bezelBrush;
     private ID2D1RadialGradientBrush? _faceBrush;
     private ID2D1LinearGradientBrush? _needleBrush;
 
-    private string _stableGearText = "N";
+    private bool _disposed;
 
     internal EsScene(IDWriteFactory? dwrite)
     {
@@ -255,6 +265,22 @@ internal sealed class EsScene : IDisposable
         _speedFormat = CreateFormat(dwrite, SpeedFontSize, FontWeight.Bold);
         _kmhFormat = CreateFormat(dwrite, KmhFontSize, FontWeight.Normal);
         _gearFormat = CreateFormat(dwrite, GearFontSize, FontWeight.Bold);
+    }
+
+    /// <summary>设备重建后懒建文字格式；正常帧不重复创建。</summary>
+    private void EnsureTextFormats()
+    {
+        if (_dwrite is null || _numFormat is not null)
+        {
+            return;
+        }
+
+        _numFormat = CreateFormat(_dwrite, NumFontSize, FontWeight.Bold);
+        _unitFormat = CreateFormat(_dwrite, UnitFontSize, FontWeight.Normal);
+        _sportFormat = CreateFormat(_dwrite, PurpleTextFontSize, FontWeight.Bold);
+        _speedFormat = CreateFormat(_dwrite, SpeedFontSize, FontWeight.Bold);
+        _kmhFormat = CreateFormat(_dwrite, KmhFontSize, FontWeight.Normal);
+        _gearFormat = CreateFormat(_dwrite, GearFontSize, FontWeight.Bold);
     }
 
     private static IDWriteTextFormat? CreateFormat(IDWriteFactory? dwrite, float size, FontWeight weight)
@@ -286,17 +312,23 @@ internal sealed class EsScene : IDisposable
         int viewportWidth,
         int viewportHeight)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        EnsureTextFormats();
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.26f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float spanRpm = ResolveTachoSpan(maxRpm);
-        float redlineRpm = ResolveRedline(learner, packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
-        float redlineRatio = spanRpm > 1f ? Math.Clamp(redlineRpm / spanRpm, 0f, 1f) : 0.75f;
+        float spanRpm = HudDraw.TachoSpan(maxRpm);
+        float redlineRatio = HudDraw.RedlineRatio(learner, in packet, hasPacket, maxRpm, spanRpm, useLearnedRedline);
 
         float rpmRatio = hasPacket ? Math.Clamp(packet.CurrentEngineRpm / spanRpm, 0f, 1f) : 0f;
-        string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
+        string gearText = hasPacket ? _gearFormatter.Format(packet.GearNumber) : "N";
         string speedText = hasPacket
             ? HudDraw.Truncate(Math.Max(packet.SpeedKmh, 0f), 0)
             : "--";
@@ -330,84 +362,12 @@ internal sealed class EsScene : IDisposable
         target.Transform = caller;
     }
 
-    /// <summary>
-    /// 转速表量程：跟随车辆最大转速并按千转向上取整（7500→8 千转），夹在 4~16 之间。
-    /// 与咬地鲨各自维护一份：单表要按整数千转标数字，零头量程没法标刻度。
-    /// </summary>
-    private static float ResolveTachoSpan(float maxRpm)
-    {
-        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
-        thousands = Math.Clamp(thousands, 4, 16);
-        return thousands * 1000f;
-    }
-
-    private static float ResolveRedline(
-        ShiftPointLearner learner,
-        in ForzaDataPacket packet,
-        bool hasPacket,
-        float maxRpm,
-        float spanRpm,
-        bool useLearnedRedline)
-    {
-        if (!hasPacket)
-        {
-            return spanRpm * 0.75f;
-        }
-
-        if (!useLearnedRedline)
-        {
-            // 关闭红区校正时回退到 75%，保证低转车红区也不出界
-            return spanRpm * 0.75f;
-        }
-
-        // learner 返回的是**占 maxRpm 的比例**，必须先乘 maxRpm 换成真实转速，再夹到表盘量程 spanRpm。
-        // 曾直接乘 spanRpm（= 千转向上取整），红区整体被抬高约 (span−max)/max，
-        // 表现为「红区起点偏右、红区带比咬地鲨窄」——2026-11-28 用户实机对比发现，
-        // ES / 极简弧环 / 漂移锁链 三个仪表同时中招，只有咬地鲨是对的。
-        double ratio = Math.Clamp(learner.GetRedlineRatio(packet), 0.5, 1.0);
-        return Math.Clamp((float)ratio * maxRpm, 0f, spanRpm);
-    }
-
-    /// <summary>档位文案：-1→R、0→N、1..10 原样、11 是换挡瞬间，保持上一帧。</summary>
-    private string FormatGear(int gear)
-    {
-        string text = gear switch
-        {
-            11 => _stableGearText,
-            < 0 => "R",
-            0 => "N",
-            <= 10 => gear.ToString(CultureInfo.InvariantCulture),
-            _ => _stableGearText,
-        };
-
-        _stableGearText = text;
-        return text;
-    }
-
     /// <summary>极坐标 → 直角坐标。0° 正右、顺时针（y 向下），与咬地鲨同系。</summary>
     private static Vector2 PointOn(float radius, float angleDeg)
-    {
-        double radians = angleDeg * Math.PI / 180.0;
-        return new Vector2(
-            Cx + (float)(radius * Math.Cos(radians)),
-            Cy + (float)(radius * Math.Sin(radians)));
-    }
+        => HudDraw.PointOn(Cx, Cy, radius, angleDeg);
 
     private ID2D1SolidColorBrush GetBrush(ID2D1RenderTarget target, Color4 color)
-    {
-        uint key = ((uint)(color.R * 255f) << 24)
-            | ((uint)(color.G * 255f) << 16)
-            | ((uint)(color.B * 255f) << 8)
-            | (uint)(color.A * 255f);
-
-        if (!_brushes.TryGetValue(key, out ID2D1SolidColorBrush? brush))
-        {
-            brush = target.CreateSolidColorBrush(color);
-            _brushes[key] = brush;
-        }
-
-        return brush;
-    }
+        => _brushes.Get(target, color);
 
     private void DrawFace(ID2D1RenderTarget target)
     {
@@ -560,7 +520,7 @@ internal sealed class EsScene : IDisposable
     }
 
     /// <summary>
-    /// 6 层点阵合并成一条几何，量程或红区分界变化时重建。
+    /// 6 层点阵合并成青/红两条几何，量程或离散红点数量变化时重建。
     /// 660 个点若每帧逐个 DrawEllipse，帧时间会明显上升，所以这里缓存。
     /// 点阵青→红两态、不经黄色 —— 这是本项目明确定义的例外（见 docs/HUD模块开发说明.md §5.3），
     /// 与 RpmColorScale 的三段式不同，不要「顺手改成规范」。
@@ -579,14 +539,30 @@ internal sealed class EsScene : IDisposable
     }
 
     /// <summary>
-    /// 重建点阵几何。红区分界由红区比例决定，所以几何缓存键是 (spanRpm, redlineRatio)。
-    /// 分成两条几何而不是一个填充：红点不透明度 0.92、青点 0.55，单条几何只能用一种画刷。
+    /// 重建点阵几何。缓存只用量程和离散红点数量，不使用连续红区比例；
+    /// 每个点仍按精确红区角度着色，因此代际抖动不会造成每帧重建。
+    /// 分成两条几何而不是一个填充：红点不透明度 0.92、青点 0.85，单条几何只能用一种画刷。
     /// </summary>
     private void EnsureDotGeometry(ID2D1RenderTarget target, float spanRpm, float redlineRatio)
     {
-        if (_dotsGeometry is not null
-            && Math.Abs(_dotsGeometrySpan - spanRpm) < 0.5f
-            && Math.Abs(_dotsGeometryRatio - redlineRatio) < 0.001f)
+        nint factoryPointer = target.Factory.NativePointer;
+        float normalEnd = TachoAngleStart + (SweepDeg * redlineRatio);
+        int redDotCount = 0;
+        for (float a = DotAngleStart; a <= DotAngleEnd; a += DotStepDeg)
+        {
+            if (a >= normalEnd)
+            {
+                redDotCount++;
+            }
+        }
+
+        int spanGeneration = ThousandCountFor(spanRpm);
+        if (_dotsGeometryGeneration > 0
+            && _dotsGeometry is not null
+            && _redDotsGeometry is not null
+            && _dotsFactoryPointer == factoryPointer
+            && _dotsGeometrySpan == spanGeneration
+            && _redDotCount == redDotCount)
         {
             return;
         }
@@ -601,10 +577,8 @@ internal sealed class EsScene : IDisposable
             return;
         }
 
-        // 点阵铺满固定的 288° 区域（92°~380°），红点按实际红区比例切换
-        float spanDeg = SweepDeg;
-        float normalEnd = TachoAngleStart + (spanDeg * redlineRatio);
-
+        // 点阵铺满固定的 288° 区域（92°~380°），红点按实际红区比例切换。
+        // 只有跨过下一个点的角度才增加 _redDotCount，避免连续比例进入缓存键。
         ID2D1PathGeometry cells = target.Factory.CreatePathGeometry();
         ID2D1PathGeometry redCells = target.Factory.CreatePathGeometry();
 
@@ -647,8 +621,10 @@ internal sealed class EsScene : IDisposable
 
         _dotsGeometry = cells;
         _redDotsGeometry = redCells;
-        _dotsGeometrySpan = spanRpm;
-        _dotsGeometryRatio = redlineRatio;
+        _dotsGeometrySpan = spanGeneration;
+        _dotsFactoryPointer = factoryPointer;
+        _redDotCount = redDotCount;
+        _dotsGeometryGeneration++;
     }
 
     /// <summary>
@@ -668,19 +644,23 @@ internal sealed class EsScene : IDisposable
         }
 
         // 红区带：原型带 feGaussianBlur 外发光，这里用更宽的低透明度描边垫底
-        if (BuildArc(target, BezelR, a1, a2) is { } glowArc)
+        using (ID2D1PathGeometry? glowArc = BuildArc(target, BezelR, a1, a2))
         {
-            target.DrawGeometry(
-                glowArc,
-                GetBrush(target, new Color4(Red.R, Red.G, Red.B, 0.30f)),
-                BezelWidth + 8f);
-            glowArc.Dispose();
+            if (glowArc is not null)
+            {
+                target.DrawGeometry(
+                    glowArc,
+                    GetBrush(target, new Color4(Red.R, Red.G, Red.B, 0.30f)),
+                    BezelWidth + 8f);
+            }
         }
 
-        if (BuildArc(target, BezelR, a1, a2) is { } redArc)
+        using (ID2D1PathGeometry? redArc = BuildArc(target, BezelR, a1, a2))
         {
-            target.DrawGeometry(redArc, GetBrush(target, Red), BezelWidth);
-            redArc.Dispose();
+            if (redArc is not null)
+            {
+                target.DrawGeometry(redArc, GetBrush(target, Red), BezelWidth);
+            }
         }
 
         // 红带盖住了刻度，按同一套步进把红区内的刻度再描一遍深色
@@ -727,23 +707,52 @@ internal sealed class EsScene : IDisposable
             return null;
         }
 
-        ID2D1PathGeometry geometry = target.Factory.CreatePathGeometry();
-        using ID2D1GeometrySink sink = geometry.Open();
+        // 缓存与动态弧都必须保持旧实现的绝对圆心坐标；D2D 内部对
+        // AddArc 端点/椭圆中心的变换处理与相对原点几何并不逐像素等价。
+        return BuildAbsoluteArcGeometry(target.Factory, Cx, Cy, radius, a1, a2);
+    }
 
-        Vector2 start = PointOn(radius, a1);
-        Vector2 end = PointOn(radius, a2);
-
-        sink.BeginFigure(start, FigureBegin.Hollow);
-        sink.AddArc(new ArcSegment
+    private ID2D1PathGeometry? GetPurpleArcGeometry(ID2D1RenderTarget target)
+    {
+        ID2D1Factory factory = target.Factory;
+        if (_purpleArcGeometry is null || _purpleArcFactoryPointer != factory.NativePointer)
         {
-            Point = end,
-            Size = new Size(radius, radius),
-            RotationAngle = 0f,
-            SweepDirection = SweepDirection.Clockwise,
-            ArcSize = (a2 - a1) > 180f ? ArcSize.Large : ArcSize.Small,
-        });
-        sink.EndFigure(FigureEnd.Open);
-        sink.Close();
+            _purpleArcGeometry?.Dispose();
+            _purpleArcGeometry = BuildArc(target, BezelR, PurpleStartDeg, PurpleEndDeg);
+            _purpleArcFactoryPointer = factory.NativePointer;
+        }
+
+        return _purpleArcGeometry;
+    }
+
+    private static ID2D1PathGeometry BuildAbsoluteArcGeometry(
+        ID2D1Factory factory,
+        float cx,
+        float cy,
+        float radius,
+        float fromDeg,
+        float toDeg)
+    {
+        bool clockwise = toDeg >= fromDeg;
+        float span = Math.Abs(toDeg - fromDeg);
+        Vector2 start = HudDraw.PointOn(cx, cy, radius, fromDeg);
+        Vector2 end = HudDraw.PointOn(cx, cy, radius, toDeg);
+
+        ID2D1PathGeometry geometry = factory.CreatePathGeometry();
+        using (ID2D1GeometrySink sink = geometry.Open())
+        {
+            sink.BeginFigure(start, FigureBegin.Hollow);
+            sink.AddArc(new ArcSegment
+            {
+                Point = end,
+                Size = new Size(radius, radius),
+                RotationAngle = 0f,
+                SweepDirection = clockwise ? SweepDirection.Clockwise : SweepDirection.CounterClockwise,
+                ArcSize = span > 180f ? ArcSize.Large : ArcSize.Small,
+            });
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+        }
 
         return geometry;
     }
@@ -769,17 +778,16 @@ internal sealed class EsScene : IDisposable
     private void DrawPurpleBand(ID2D1RenderTarget target)
     {
         // 纯装饰的运动模式标识，不参与任何数据映射（用户明确要求保持静态）
-        if (BuildArc(target, BezelR, PurpleStartDeg, PurpleEndDeg) is not { } arc)
+        if (GetPurpleArcGeometry(target) is not { } arc)
         {
             return;
         }
 
         target.DrawGeometry(arc, GetBrush(target, new Color4(0xB0 / 255f, 0x2A / 255f, 0xC0 / 255f, 1f)), BezelWidth);
-        arc.Dispose();
 
         // 两端封口横线（原型 26°/82° 各一条，浅紫）
         ID2D1SolidColorBrush edge = GetBrush(target, new Color4(0xF0 / 255f, 0xAB / 255f, 0xFC / 255f, 0.8f));
-        foreach (float a in (float[])[PurpleStartDeg, PurpleEndDeg])
+        foreach (float a in PurpleEdgeAngles)
         {
             Vector2 p1 = PointOn(BezelR - (BezelWidth * 0.5f), a);
             Vector2 p2 = PointOn(BezelR + (BezelWidth * 0.5f), a);
@@ -889,13 +897,13 @@ internal sealed class EsScene : IDisposable
             SpeedSlotWidth,
             100f * Scale);
 
-        HudDraw.CenteredText(target, "km/h", _kmhFormat!, GetBrush(target, KmhText), Cx, KmhY, 80f * Scale, 20f * Scale);
+        HudDraw.CenteredText(target, "km/h", _kmhFormat, GetBrush(target, KmhText), Cx, KmhY, 80f * Scale, 20f * Scale);
 
         ID2D1SolidColorBrush line = GetBrush(target, KmhLine);
         target.DrawLine(new Vector2(KmhLineLeftX1, KmhLineY), new Vector2(KmhLineLeftX2, KmhLineY), line, 1f * Scale);
         target.DrawLine(new Vector2(KmhLineRightX1, KmhLineY), new Vector2(KmhLineRightX2, KmhLineY), line, 1f * Scale);
 
-        HudDraw.CenteredText(target, gearText, _gearFormat!, GetBrush(target, White), Cx, GearY, 100f * Scale, 60f * Scale);
+        HudDraw.CenteredText(target, gearText, _gearFormat, GetBrush(target, White), Cx, GearY, 100f * Scale, 60f * Scale);
     }
 
     private void DrawNeedle(ID2D1RenderTarget target, float angleDeg)
@@ -909,50 +917,26 @@ internal sealed class EsScene : IDisposable
             * Matrix3x2.CreateTranslation(Cx, Cy)
             * saved;
 
-        // 指针本体：一个指向 +x 的尖三角
-        Vector2 baseLow = new(NeedleBaseX, Cy + NeedleHalfWidth);
-        Vector2 baseHigh = new(NeedleBaseX, Cy - NeedleHalfWidth);
-        Vector2 tip = new(NeedleTipX, Cy);
+        EnsureNeedleGeometry(target);
 
         // 外发光：原型 filter="url(#glowRed)" 是 feGaussianBlur 弥散，本项目做不出模糊，
         // 用「三层由宽到窄、由淡到实的三角叠加」模拟边缘扩散。
-        // 单层硬边三角在实测里会让指针在 r80 处只有 5px（原型 7px），看着明显偏瘦。
-        for (int i = 3; i >= 1; i--)
-        {
-            float widen = NeedleGlowHalfWidth + (i * 2.5f * Scale);
-            float alpha = 0.10f * (4 - i);
-
-            if (BuildTriangle(
-                    target,
-                    new Vector2(NeedleGlowBaseX - (i * 3f * Scale), Cy + widen),
-                    new Vector2(NeedleTipX, Cy),
-                    new Vector2(NeedleGlowBaseX - (i * 3f * Scale), Cy - widen)) is { } halo)
-            {
-                target.FillGeometry(halo, GetBrush(target, new Color4(0xFF / 255f, 0x3D / 255f, 0x00 / 255f, alpha)), null);
-                halo.Dispose();
-            }
-        }
+        // 三角几何只在工厂/尺寸变化时重建，避免每帧创建原生资源。
+        FillCachedTriangle(target, _needleHalo1, new Color4(0xFF / 255f, 0x3D / 255f, 0x00 / 255f, 0.10f));
+        FillCachedTriangle(target, _needleHalo2, new Color4(0xFF / 255f, 0x3D / 255f, 0x00 / 255f, 0.20f));
+        FillCachedTriangle(target, _needleHalo3, new Color4(0xFF / 255f, 0x3D / 255f, 0x00 / 255f, 0.30f));
 
         // 内层实心发光（原型 525,494→888,500→525,506）
-        if (BuildTriangle(
-                target,
-                new Vector2(NeedleGlowBaseX, Cy + NeedleGlowHalfWidth),
-                new Vector2(NeedleTipX, Cy),
-                new Vector2(NeedleGlowBaseX, Cy - NeedleGlowHalfWidth)) is { } glow)
-        {
-            target.FillGeometry(glow, GetBrush(target, new Color4(0xFF / 255f, 0x3D / 255f, 0x00 / 255f, 0.75f)), null);
-            glow.Dispose();
-        }
+        FillCachedTriangle(target, _needleGlow, new Color4(0xFF / 255f, 0x3D / 255f, 0x00 / 255f, 0.75f));
 
         // 主体：原型 needleGrad 沿长度方向渐变（暗红 → 橙 → 亮橙），不是纯色
         if (GetNeedleBrush(target) is { } needleBrush)
         {
-            FillTriangle(target, baseLow, tip, baseHigh, needleBrush);
+            FillCachedTriangle(target, _needleBody, needleBrush);
         }
-        else if (BuildTriangle(target, baseLow, tip, baseHigh) is { } body)
+        else
         {
-            target.FillGeometry(body, GetBrush(target, new Color4(0xFF / 255f, 0x4D / 255f, 0x00 / 255f, 1f)), null);
-            body.Dispose();
+            FillCachedTriangle(target, _needleBody, new Color4(0xFF / 255f, 0x4D / 255f, 0x00 / 255f, 1f));
         }
 
         // 高光细线（原型 545,500 → 880,500）
@@ -973,6 +957,61 @@ internal sealed class EsScene : IDisposable
             new Ellipse(new Vector2(Cx, Cy), HubR, HubR),
             GetBrush(target, new Color4(0xFF / 255f, 0x5A / 255f, 0x1F / 255f, 0.9f)),
             2f * Scale);
+    }
+
+    private void EnsureNeedleGeometry(ID2D1RenderTarget target)
+    {
+        nint factoryPointer = target.Factory.NativePointer;
+        if (_needleBody is not null && _needleFactoryPointer == factoryPointer)
+        {
+            return;
+        }
+
+        DisposeNeedleGeometry();
+        _needleFactoryPointer = factoryPointer;
+
+        Vector2 tip = new(NeedleTipX, Cy);
+        _needleHalo1 = BuildTriangle(
+            target,
+            new Vector2(NeedleGlowBaseX - (3f * 3f * Scale), Cy + NeedleGlowHalfWidth + (3f * 2.5f * Scale)),
+            tip,
+            new Vector2(NeedleGlowBaseX - (3f * 3f * Scale), Cy - NeedleGlowHalfWidth - (3f * 2.5f * Scale)));
+        _needleHalo2 = BuildTriangle(
+            target,
+            new Vector2(NeedleGlowBaseX - (2f * 3f * Scale), Cy + NeedleGlowHalfWidth + (2f * 2.5f * Scale)),
+            tip,
+            new Vector2(NeedleGlowBaseX - (2f * 3f * Scale), Cy - NeedleGlowHalfWidth - (2f * 2.5f * Scale)));
+        _needleHalo3 = BuildTriangle(
+            target,
+            new Vector2(NeedleGlowBaseX - (1f * 3f * Scale), Cy + NeedleGlowHalfWidth + (1f * 2.5f * Scale)),
+            tip,
+            new Vector2(NeedleGlowBaseX - (1f * 3f * Scale), Cy - NeedleGlowHalfWidth - (1f * 2.5f * Scale)));
+        _needleGlow = BuildTriangle(
+            target,
+            new Vector2(NeedleGlowBaseX, Cy + NeedleGlowHalfWidth),
+            tip,
+            new Vector2(NeedleGlowBaseX, Cy - NeedleGlowHalfWidth));
+        _needleBody = BuildTriangle(
+            target,
+            new Vector2(NeedleBaseX, Cy + NeedleHalfWidth),
+            tip,
+            new Vector2(NeedleBaseX, Cy - NeedleHalfWidth));
+    }
+
+    private static void FillCachedTriangle(ID2D1RenderTarget target, ID2D1PathGeometry? geometry, ID2D1Brush brush)
+    {
+        if (geometry is not null)
+        {
+            target.FillGeometry(geometry, brush, null);
+        }
+    }
+
+    private void FillCachedTriangle(ID2D1RenderTarget target, ID2D1PathGeometry? geometry, Color4 color)
+    {
+        if (geometry is not null)
+        {
+            target.FillGeometry(geometry, GetBrush(target, color), null);
+        }
     }
 
     /// <summary>
@@ -1009,25 +1048,9 @@ internal sealed class EsScene : IDisposable
         return _needleBrush;
     }
 
-    /// <summary>用渐变画刷填充三角形：建几何 → 填 → 立即释放（几何每帧新建，不进缓存）。</summary>
-    private static void FillTriangle(
-        ID2D1RenderTarget target,
-        Vector2 a,
-        Vector2 b,
-        Vector2 c,
-        ID2D1Brush brush)
+    private static ID2D1PathGeometry? BuildTriangle(ID2D1RenderTarget target, Vector2 a, Vector2 b, Vector2 c)
     {
-        if (BuildTriangle(target, a, b, c) is not { } geometry)
-        {
-            return;
-        }
-
-        target.FillGeometry(geometry, brush);
-        geometry.Dispose();
-    }
-
-    private static ID2D1PathGeometry? BuildTriangle(ID2D1RenderTarget target, params Vector2[] points)
-    {        if (target.Factory is null || points.Length < 3)
+        if (target.Factory is null)
         {
             return null;
         }
@@ -1035,33 +1058,92 @@ internal sealed class EsScene : IDisposable
         ID2D1PathGeometry geometry = target.Factory.CreatePathGeometry();
         using ID2D1GeometrySink sink = geometry.Open();
 
-        sink.BeginFigure(points[0], FigureBegin.Filled);
-        for (int i = 1; i < points.Length; i++)
-        {
-            sink.AddLine(points[i]);
-        }
-
+        sink.BeginFigure(a, FigureBegin.Filled);
+        sink.AddLine(b);
+        sink.AddLine(c);
         sink.EndFigure(FigureEnd.Closed);
         sink.Close();
 
         return geometry;
     }
 
-    public void Dispose()
+    private void DisposeNeedleGeometry()
     {
-        foreach (ID2D1SolidColorBrush brush in _brushes.Values)
-        {
-            brush.Dispose();
-        }
+        _needleHalo1?.Dispose();
+        _needleHalo2?.Dispose();
+        _needleHalo3?.Dispose();
+        _needleGlow?.Dispose();
+        _needleBody?.Dispose();
+        _needleHalo1 = null;
+        _needleHalo2 = null;
+        _needleHalo3 = null;
+        _needleGlow = null;
+        _needleBody = null;
+    }
 
-        _brushes.Clear();
-
+    private void DisposeGeometry()
+    {
         _dotsGeometry?.Dispose();
         _redDotsGeometry?.Dispose();
+        _purpleArcGeometry?.Dispose();
+        _dotsGeometry = null;
+        _redDotsGeometry = null;
+        _purpleArcGeometry = null;
+        _dotsGeometryGeneration = 0;
+        _dotsGeometrySpan = 0;
+        _dotsFactoryPointer = 0;
+        _redDotCount = -1;
+        _needleFactoryPointer = 0;
+        _purpleArcFactoryPointer = 0;
+        DisposeNeedleGeometry();
+    }
+
+    /// <summary>设备重建前由渲染线程失效资源；保留稳定档位与共享字体集合。</summary>
+    internal void InvalidateDeviceResources()
+    {
+        DisposeGeometry();
+
+        _bezelBrush?.Dispose();
+        _bezelBrush = null;
+        _faceBrush?.Dispose();
+        _faceBrush = null;
+        _needleBrush?.Dispose();
+        _needleBrush = null;
+
+        _brushes.Invalidate();
+
+        _numFormat?.Dispose();
+        _numFormat = null;
+        _unitFormat?.Dispose();
+        _unitFormat = null;
+        _sportFormat?.Dispose();
+        _sportFormat = null;
+        _speedFormat?.Dispose();
+        _speedFormat = null;
+        _kmhFormat?.Dispose();
+        _kmhFormat = null;
+        _gearFormat?.Dispose();
+        _gearFormat = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        _brushes.Invalidate();
+        DisposeGeometry();
 
         _bezelBrush?.Dispose();
         _faceBrush?.Dispose();
         _needleBrush?.Dispose();
+        _bezelBrush = null;
+        _faceBrush = null;
+        _needleBrush = null;
 
         _numFormat?.Dispose();
         _unitFormat?.Dispose();
@@ -1069,5 +1151,11 @@ internal sealed class EsScene : IDisposable
         _speedFormat?.Dispose();
         _kmhFormat?.Dispose();
         _gearFormat?.Dispose();
+        _numFormat = null;
+        _unitFormat = null;
+        _sportFormat = null;
+        _speedFormat = null;
+        _kmhFormat = null;
+        _gearFormat = null;
     }
 }

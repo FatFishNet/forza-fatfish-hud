@@ -25,10 +25,6 @@ public static class AppServices
 
     public static ForzaGameKind ActiveGame => _activeGame;
 
-    public static long TotalReceived => Listeners.Sum(static listener => listener.PacketsReceived);
-
-    public static long TotalDropped => Listeners.Sum(static listener => listener.PacketsDropped);
-
     public static void SetGameWindowHandle(IntPtr handle)
     {
         GameWindowHandle = handle;
@@ -54,8 +50,6 @@ public static class AppServices
             : "[权限] 本程序权限低于游戏，全局快捷键会被系统拦截");
         PrivilegeStateChanged?.Invoke();
     }
-
-    public static event Action<AppSettings>? SettingsApplied;
 
     /// <summary>
     /// 清空红区自学习数据的动作，由 <see cref="App"/> 在创建 HUD 场景后注入。
@@ -85,7 +79,6 @@ public static class AppServices
         GlobalHotkeyService.TryApply(settings.HotkeyText);
         ApplyActiveEndpoint();
         ApplyGpuReadingsGate(settings);
-        SettingsApplied?.Invoke(settings);
     }
 
     /// <summary>
@@ -102,23 +95,6 @@ public static class AppServices
         PerformanceMonitor.SetGpuReadingsNeeded(needed);
     }
 
-    public static void SuspendHotkey()
-    {
-        GlobalHotkeyService.Clear();
-        Diagnostics.Write("已暂停全局热键（正在录入快捷键）");
-    }
-
-    public static void ResumeHotkey()
-    {
-        if (_settings is null)
-        {
-            return;
-        }
-
-        bool ok = GlobalHotkeyService.TryApply(_settings.HotkeyText);
-        Diagnostics.Write($"已恢复全局热键 {_settings.HotkeyText}：{(ok ? "成功" : "失败")}");
-    }
-
     public static void SetActiveGame(ForzaGameKind game)
     {
         if (_activeGame == game)
@@ -131,6 +107,22 @@ public static class AppServices
         ApplyActiveEndpoint();
     }
 
+    /// <summary>读取最近遥测快照，不消费仅属于渲染线程的通道。</summary>
+    public static bool TryPeekLatest(out TelemetryFrame frame)
+    {
+        foreach (UdpTelemetryListener listener in Listeners)
+        {
+            if (listener.TryPeekLatest(out frame))
+            {
+                return true;
+            }
+        }
+
+        frame = default;
+        return false;
+    }
+
+    /// <summary>消费遥测通道；仅 HudScene 渲染线程可作为唯一读者调用。</summary>
     public static bool TryReadLatest(out TelemetryFrame frame)
     {
         foreach (UdpTelemetryListener listener in Listeners)
@@ -199,7 +191,7 @@ public static class AppServices
             Listeners.Add(listener);
             Diagnostics.Write($"UDP {address}:{port} 监听成功");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is SocketException or InvalidOperationException or UnauthorizedAccessException)
         {
             listener.Dispose();
             Diagnostics.Write($"UDP {address}:{port} 监听失败: {ex.Message}");

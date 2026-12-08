@@ -2,8 +2,8 @@ namespace ForzaOverlay.Core.Monitoring;
 
 public enum ForzaGameKind
 {
-    None,
-    ForzaHorizon4,
-    ForzaHorizon5,
-    ForzaHorizon6,
+    None = 0,
+    ForzaHorizon4 = 1,
+    ForzaHorizon5 = 2,
+    ForzaHorizon6 = 3,
 }

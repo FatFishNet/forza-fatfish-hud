@@ -1,5 +1,7 @@
 namespace ForzaOverlay.Tools.Selftest;
 
+using System.Diagnostics.CodeAnalysis;
+
 /// <summary>
 /// 极简断言与用例容器。
 /// <para>
@@ -18,6 +20,7 @@ internal static class Harness
     public static int Failed => Failures.Count;
 
     /// <summary>跑一个用例。用例内部抛异常等同于失败，不让一条炸掉整轮。</summary>
+    [SuppressMessage("Reliability", "CA1031", Justification = "测试运行器必须记录任意用例异常并继续")]
     public static void Case(string name, Action body)
     {
         int before = Failures.Count;

@@ -1,8 +1,12 @@
 using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Numerics;
 using ForzaOverlay.Core.Configuration;
 using ForzaOverlay.Core.Learning;
 using ForzaOverlay.Core.Telemetry;
+using SharpGen.Runtime;
+using Vortice;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -51,7 +55,6 @@ internal sealed class Nfs19Scene : IDisposable
     private const float BoostCenterY = 296f;
     private const float BoostRadius = 58f;
     private const float BoostAngle = 120f;
-    private const float BoostTickOuter = 58f;
     private const float BoostTickMajor = 53.1f;
     private const float BoostTickMinor = 54.8f;
     private const float BoostBandOuter = 63f;
@@ -101,29 +104,86 @@ internal sealed class Nfs19Scene : IDisposable
     /// </summary>
     private static readonly Color4 GearOffColor = new(1f, 0x62 / 255f, 0x3C / 255f, 0.21f);
 
+    // 时速固定 000..999，档位固定 R/N/1..10；静态查表避免每帧格式化短命字符串。
+    private static readonly string[] SpeedTexts = CreateSpeedTexts();
+
     private readonly Nfs19GlyphCache _glyphs = new();
-    private readonly BoostPresence boostPresence = new();
-    private readonly IDWriteTextFormat? _captionFormat;
-    private readonly IDWriteTextFormat? _captionSmallFormat;
-    private readonly IDWriteTextFormat? _unitFormat;
-    private readonly IDWriteTextFormat? _boostCaptionFormat;
-    private readonly IDWriteTextFormat? _boostSignFormat;
+    private IDWriteTextFormat? _captionFormat;
+    private IDWriteTextFormat? _captionSmallFormat;
+    private IDWriteTextFormat? _unitFormat;
+    private IDWriteTextFormat? _boostCaptionFormat;
+    private IDWriteTextFormat? _boostSignFormat;
 
     private ID2D1StrokeStyle? _roundStroke;
     private ID2D1PathGeometry? _needleBody;
     private ID2D1PathGeometry? _needleCore;
     private ID2D1PathGeometry? _boostNeedleBody;
     private ID2D1PathGeometry? _boostNeedleCore;
-    private string _stableGearText = "N";
+    private readonly GearTextFormatter _gearFormatter = new(neutralIsN: true, initialGear: 0);
     private ID2D1PathGeometry? _mainBandBlue;
     private ID2D1PathGeometry? _mainBandRed;
     private ID2D1PathGeometry? _boostBandBlue;
     private ID2D1PathGeometry? _boostBandRed;
 
-    // 几何按 (maxRpm, redlineRpm) 缓存，换车时重建一次
-    private float _cachedMaxRpm;
+    // 几何按 (spanRpm, redlineRpm) 缓存，换车时重建一次
+    private float _cachedSpanRpm;
     private float _cachedRedlineRpm;
     private bool _geometryBuilt;
+
+    // ── 渐变资源缓存（2026-12-08）────────────────────────────────────
+    //
+    // 这些渐变画刷原来每帧在 Draw 路径里新建 + 立即 Dispose。微软 Direct2D
+    // 官方性能文档明确写着「Resource creation and deletion on hardware are
+    // expensive（需要与显卡通信）」「Reuse resources when possible」，并给出
+    // 「渲染相同内容时应缓存」的指引。
+    //
+    // 实测口径：每帧约 6 组 GradientStopCollection + 6 个渐变画刷 = 12 个
+    // D2D 资源对象；60fps 下约 720 次/秒。这正是「只有仿NFS19 一款仪表会让
+    // GPU / CPU 同时升高」的根因 —— 其余仪表（AltezzaScene / EsScene /
+    // TokyoNeonScene 等）本来就把渐变存成字段只建一次。
+    //
+    // 不能做成 static：D2D 画刷绑定具体的 ID2D1RenderTarget，设备重建
+    // （GpuOverlayWindow.ReleaseD3D）后会变成野引用。所以走「实例字段 +
+    // 惰性创建 + Dispose 释放」，与 AltezzaScene.GetFaceBrush 完全同构。
+    private ID2D1RadialGradientBrush? _needleHaloBrush;
+    private ID2D1LinearGradientBrush? _needleBodyBrush;
+    private ID2D1LinearGradientBrush? _needleCoreBrush;
+    private ID2D1RadialGradientBrush? _boostNeedleHaloBrush;
+    private ID2D1LinearGradientBrush? _boostNeedleBrush;
+    private ID2D1LinearGradientBrush? _lcdBacklightBrush;
+    private ID2D1LinearGradientBrush? _lcdShadeBrush;
+    private ID2D1LinearGradientBrush? _lcdRimBrush;
+
+    // ── 静态层烘焙（2026-12-08）──────────────────────────────────────
+    //
+    // 仪表里**不会随每帧变化**的部分（刻度线、千转标签字形及其辉光、扇形色带、
+    // 液晶窗外框三渐变、RPM / x1000 / km/h / BOOST / ± 文案、指针根部红晕与轴心盘、
+    // 增压刻度与"0"字形）一次性烘焙进一张位图，每帧只贴一次。
+    //
+    // 每帧仍然逐帧绘制的只剩四样：主指针针体、增压指针针体、时速数字、档位数字。
+    //
+    // 依据：微软 Direct2D 官方性能文档「Full scene caching using a color bitmap」——
+    // 「渲染静态内容时，创建另一个全彩色位图……把静态内容渲染进去……然后切回原
+    // 目标，把中间位图贴上去」。该文档同时要求「Reuse resources when possible」。
+    //
+    // 缓存键 = (spanRpm, redlineRpm, scale)：量程/红区变了要重画几何，缩放变了
+    // 位图分辨率必须跟着变（位图不是矢量，放大后会糊）。
+    private ID2D1BitmapRenderTarget? _staticLayerTarget;
+    private ID2D1Bitmap? _staticLayer;
+    private int _staticLayerWidth;
+    private int _staticLayerHeight;
+
+    /// <summary>
+    /// 几何代际：<see cref="EnsureGeometry"/> 每真正重建一次就 +1。
+    /// 静态层用「代际 + scale」做缓存键，**而不是直接用 redlineRpm 数值** ——
+    /// 红区随驾驶持续微调，用数值做键会导致每帧重烘焙（实测崩溃）。
+    /// 用代际键则与几何重建严格同频，抖动问题从根上消失。
+    /// </summary>
+    private int _geometryGeneration;
+    private int _bakedGeneration = -1;
+    private float _bakedScale;
+    private bool _staticLayerValid;
+    private bool _disposed;
 
     internal Nfs19Scene(IDWriteFactory? dwrite)
     {
@@ -141,10 +201,21 @@ internal sealed class Nfs19Scene : IDisposable
         _boostSignFormat = CreateFormat(dwrite, 28f, FontWeight.Bold);
     }
 
+    private static string[] CreateSpeedTexts()
+    {
+        string[] texts = new string[1000];
+        for (int i = 0; i < texts.Length; i++)
+        {
+            texts[i] = i.ToString("D3", CultureInfo.InvariantCulture);
+        }
+
+        return texts;
+    }
+
     private static IDWriteTextFormat? CreateFormat(IDWriteFactory dwrite, float size, FontWeight weight)
     {
         // 原型文字统一居中、不换行；与 HudScene.CreateFormat 保持同一套参数顺序
-        IDWriteTextFormat format = dwrite.CreateTextFormat("Microsoft YaHei UI", null!, weight, FontStyle.Normal, FontStretch.Normal, size, "zh-CN");
+        IDWriteTextFormat format = dwrite.CreateTextFormat("Microsoft YaHei UI", null, weight, FontStyle.Normal, FontStretch.Normal, size, "zh-CN");
         format.TextAlignment = TextAlignment.Center;
         format.ParagraphAlignment = ParagraphAlignment.Center;
         format.WordWrapping = WordWrapping.NoWrap;
@@ -154,28 +225,33 @@ internal sealed class Nfs19Scene : IDisposable
     internal void Draw(
         ID2D1RenderTarget target,
         HudModuleLayout layout,
-        ForzaDataPacket packet,
+        in ForzaDataPacket packet,
         bool hasPacket,
         ShiftPointLearner learner,
         float maxRpm,
+        bool hasBoost,
         int viewportX,
         int viewportY,
         int viewportWidth,
         int viewportHeight)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         float widthRatio = layout.WidthRatio > 0 ? (float)layout.WidthRatio : 0.3962f;
         float scale = Math.Clamp(widthRatio * viewportWidth / BaseWidth, 0.05f, 20f);
         float left = viewportX + (float)(layout.X * viewportWidth);
         float top = viewportY + (float)(layout.Y * viewportHeight);
 
-        float redlineRpm = hasPacket ? ResolveRedline(learner, packet, maxRpm) : maxRpm * 0.75f;
-        EnsureGeometry(target, maxRpm, redlineRpm);
+        // 表盘量程抬到整千：盘面数字是整千读数，量程必须能被 1000 整除才对得齐。
+        // 例：9500 转的车 → span=10000，画 0~10 且刻度均匀；不抬就会把最后一个数字挤出盘外。
+        float spanRpm = ResolveTachoSpan(maxRpm);
 
-        ID2D1SolidColorBrush tickBrush = GetBrush(target, TickColor);
-        ID2D1SolidColorBrush redBrush = GetBrush(target, RedColor);
-        ID2D1SolidColorBrush glyphBrush = GetBrush(target, GlyphColor);
-        ID2D1SolidColorBrush captionBrush = GetBrush(target, CaptionColor);
-        ID2D1SolidColorBrush unitBrush = GetBrush(target, UnitColor);
+        // 红区仍是「真实转速」，定位时除以 span 而不是 maxRpm。
+        float redlineRpm = hasPacket ? ResolveRedline(learner, packet, maxRpm) : maxRpm * 0.75f;
+        EnsureGeometry(target, spanRpm, redlineRpm);
 
         // 先按原型坐标整体平移（ContentShift），再统一缩放并落到布局位置。
         // 平移量是设计坐标，要和缩放一起乘，所以放在 Scale 之前。
@@ -183,39 +259,339 @@ internal sealed class Nfs19Scene : IDisposable
             * Matrix3x2.CreateScale(scale)
             * Matrix3x2.CreateTranslation(left, top);
 
-        float rpmRatio = hasPacket && maxRpm > 1f ? packet.CurrentEngineRpm / maxRpm : 0f;
+        // 指针比例按 span 算：真实转速 / 表盘量程（不是 / maxRpm，否则满表时指针冲过末端）
+        float rpmRatio = hasPacket && spanRpm > 1f ? packet.CurrentEngineRpm / spanRpm : 0f;
         int speedKmh = hasPacket ? (int)Math.Round(packet.SpeedKmh) : 0;
         string gearText = hasPacket ? FormatGear(packet.GearNumber) : "N";
 
-        DrawMainDtr(target, maxRpm, redlineRpm, rpmRatio, speedKmh, gearText, hasPacket, tickBrush, redBrush, glyphBrush, captionBrush, unitBrush);
-        DrawBoostGauge(target, hasPacket ? packet.BoostBar : 0f, hasPacket && boostPresence.HasBoost, tickBrush, redBrush, glyphBrush, captionBrush);
+        Matrix3x2 world = target.Transform;
+
+        // ── 静态层：刻度/字形辉光/色带/液晶窗外框/固定文案，烘焙一次反复贴 ──
+        if (TryDrawStaticLayer(target, spanRpm, redlineRpm, scale, left, top))
+        {
+            // 贴完静态层，只画每帧会变的部分。
+            target.Transform = Matrix3x2.CreateTranslation(MainOffsetX, 0f) * world;
+            DrawDynamicMain(target, rpmRatio, speedKmh, gearText, hasPacket);
+
+            target.Transform = Matrix3x2.CreateScale(BoostScale)
+                * Matrix3x2.CreateTranslation(BoostTranslateX, BoostTranslateY)
+                * world;
+            DrawDynamicBoost(target, hasPacket ? packet.BoostBar : 0f, hasPacket && hasBoost);
+        }
+        else
+        {
+            // 烘焙路径会作废并释放画刷；退回路径必须重新从当前主 target 取画刷，
+            // 不能复用 TryDrawStaticLayer 之前的局部引用。
+            ID2D1SolidColorBrush tickBrush = GetBrush(target, TickColor);
+            ID2D1SolidColorBrush redBrush = GetBrush(target, RedColor);
+            ID2D1SolidColorBrush glyphBrush = GetBrush(target, GlyphColor);
+            ID2D1SolidColorBrush captionBrush = GetBrush(target, CaptionColor);
+            ID2D1SolidColorBrush unitBrush = GetBrush(target, UnitColor);
+
+            // 烘焙不可用（首次构建失败等）时退回逐帧全量绘制，保证画面不缺东西。
+            DrawMainDtr(target, spanRpm, redlineRpm, rpmRatio, speedKmh, gearText, hasPacket, tickBrush, redBrush, glyphBrush, captionBrush, unitBrush);
+            DrawBoostGauge(target, hasPacket ? packet.BoostBar : 0f, hasPacket && hasBoost, tickBrush, redBrush, glyphBrush, captionBrush);
+        }
 
         target.Transform = Matrix3x2.Identity;
     }
 
-    /// <summary>档位文案：-1→R、0→N、1..10 原样、11 是换挡瞬间，保持上一帧。</summary>
-    private string FormatGear(int gear)
+    /// <summary>
+    /// 尝试绘制烘焙好的静态层。返回 false 表示烘焙不可用，调用方应退回逐帧全量绘制。
+    /// <para>
+    /// 静态层内容（全部与「当前转速 / 时速 / 档位」无关）：
+    /// 扇形色带、主刻度线、千转标签字形及辉光、液晶窗外框三渐变、
+    /// RPM / x1000 / km/h / BOOST / ± 固定文案、指针根部红晕与轴心黑盘、
+    /// 增压刻度与增压表的"0"字形。
+    /// </para>
+    /// <para>
+    /// **坐标系**：烘焙位图按「设计坐标 × scale」出图，原点对齐到布局位置。
+    /// 贴图时先把 transform 复位到单位矩阵，再用目标矩形把位图放大回原尺寸，
+    /// 这样位图与逐帧绘制在屏幕上完全重合。
+    /// </para>
+    /// </summary>
+    private bool TryDrawStaticLayer(
+        ID2D1RenderTarget target,
+        float spanRpm,
+        float redlineRpm,
+        float scale,
+        float left,
+        float top)
     {
-        if (gear == 11)
+        try
         {
-            return _stableGearText;
+            if (!EnsureStaticLayer(target, spanRpm, redlineRpm, scale) || _staticLayer is null)
+            {
+                return false;
+            }
+
+            // 位图是按 scale 烘焙的（烘焙变换 = ContentShift × scale），
+            // 因此位图像素坐标 q 与屏幕坐标的关系就是 q + (left, top)，**只平移、不再缩放**。
+            RawRectF dest = new(0f, 0f, _staticLayerWidth, _staticLayerHeight);
+
+            target.Transform = Matrix3x2.CreateTranslation(left, top);
+
+            target.DrawBitmap(
+                _staticLayer,
+                dest,
+                1f,
+                BitmapInterpolationMode.Linear,
+                null);
+
+            target.Transform = Matrix3x2.Identity;
+            return true;
+        }
+        catch (Exception ex) when (ex is COMException
+            or SharpGenException
+            or InvalidOperationException
+            or IOException)
+        {
+            // 贴图失败（设备重建后目标失效等）一律退回逐帧绘制，保证画面不缺内容。
+            _staticLayerValid = false;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 确保静态层位图存在且与当前 (spanRpm, redlineRpm, scale) 匹配；不匹配就重烘焙。
+    /// </summary>
+    private bool EnsureStaticLayer(ID2D1RenderTarget target, float spanRpm, float redlineRpm, float scale)
+    {
+        // 缓存键 = (几何代际, scale)。几何代际与 EnsureGeometry 严格同频，
+        // 不会因为红区微调而每帧重烘焙；scale 变（改布局尺寸）则必须重烘焙，
+        // 因为位图不是矢量，按错的 scale 出图放大后会糊。
+        if (_staticLayerValid
+            && _bakedGeneration == _geometryGeneration
+            && Math.Abs(_bakedScale - scale) < 0.0001f
+            && _staticLayer is not null)
+        {
+            return true;
         }
 
-        string text = gear switch
-        {
-            < 0 => "R",
-            0 => "N",
-            <= 10 => gear.ToString(CultureInfo.InvariantCulture),
-            _ => _stableGearText,
-        };
+        // 位图尺寸 = 设计尺寸 × scale（至少 1px）。设计坐标内容范围为 BaseWidth×BaseHeight。
+        int width = Math.Max(1, (int)Math.Ceiling(BaseWidth * scale));
+        int height = Math.Max(1, (int)Math.Ceiling(BaseHeight * scale));
 
-        _stableGearText = text;
-        return text;
+        // 尺寸变了必须重建 target（D2D 的 compatible target 尺寸固定）。
+        if (_staticLayerTarget is null || _staticLayerWidth != width || _staticLayerHeight != height)
+        {
+            ReleaseStaticLayer();
+            try
+            {
+                _staticLayerTarget = target.CreateCompatibleRenderTarget(
+                    null,
+                    new SizeI(width, height),
+                    null,
+                    CompatibleRenderTargetOptions.None);
+            }
+            catch (Exception ex) when (ex is COMException
+            or SharpGenException
+            or InvalidOperationException
+            or IOException)
+            {
+                ReleaseStaticLayer();
+                return false;
+            }
+
+            _staticLayerWidth = width;
+            _staticLayerHeight = height;
+        }
+
+        if (_staticLayerTarget is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            // ⚠️ 烘焙前作废**全部**画刷（含渐变）：画刷与创建它的 target 绑定，
+            // 不先清掉就会把主 target 的画刷拿去给烘焙 target 用（反之亦然），
+            // 这是 2026-12-08 进程自动退出的直接原因。
+            InvalidateAllBrushes();
+
+            ID2D1BitmapRenderTarget bake = _staticLayerTarget;
+            bake.BeginDraw();
+            bake.Clear(new Color4(0f, 0f, 0f, 0f));
+
+            // 与 Draw() 同构的世界变换，只是把布局位移换成位图原点。
+            bake.Transform = Matrix3x2.CreateTranslation(ContentShiftX, ContentShiftY)
+                * Matrix3x2.CreateScale(scale);
+
+            BakeStaticContent(bake, spanRpm, redlineRpm, scale);
+
+            bake.Transform = Matrix3x2.Identity;
+            bake.EndDraw();
+
+            // 位图与 target 是一体的；换新位图前不要单独 Dispose 旧位图
+            // （旧位图属于同一个 bake target，由 ReleaseStaticLayer 统一回收）。
+            _staticLayer = bake.Bitmap;
+            _bakedGeneration = _geometryGeneration;
+            _bakedScale = scale;
+            _staticLayerValid = true;
+
+            return true;
+        }
+        catch (Exception ex) when (ex is COMException
+            or SharpGenException
+            or InvalidOperationException
+            or IOException)
+        {
+            // 任一环节失败都退回逐帧绘制，绝不让异常冒到渲染循环外。
+            _staticLayerValid = false;
+            return false;
+        }
+        finally
+        {
+            // 烘焙结束，主 target 下一帧要用它自己的画刷，全部作废让它重建。
+            InvalidateAllBrushes();
+        }
     }
+
+    /// <summary>把不随每帧变化的内容画进烘焙 target。</summary>
+    private void BakeStaticContent(
+        ID2D1RenderTarget bake,
+        float spanRpm,
+        float redlineRpm,
+        float scale)
+    {
+        ID2D1SolidColorBrush tickBrush = GetBrush(bake, TickColor);
+        ID2D1SolidColorBrush redBrush = GetBrush(bake, RedColor);
+        ID2D1SolidColorBrush glyphBrush = GetBrush(bake, GlyphColor);
+        ID2D1SolidColorBrush captionBrush = GetBrush(bake, CaptionColor);
+        ID2D1SolidColorBrush unitBrush = GetBrush(bake, UnitColor);
+
+        Matrix3x2 world = bake.Transform;
+
+        // ── 主表静态部分 ──
+        bake.Transform = Matrix3x2.CreateTranslation(MainOffsetX, 0f) * world;
+
+        if (_mainBandBlue is not null)
+        {
+            bake.FillGeometry(_mainBandBlue, GetBrush(bake, BandBlueColor));
+        }
+
+        if (_mainBandRed is not null)
+        {
+            bake.FillGeometry(_mainBandRed, GetBrush(bake, BandRedColor));
+        }
+
+        DrawMainTicks(bake, spanRpm, redlineRpm, tickBrush, redBrush);
+        DrawDialLabels(bake, spanRpm, redlineRpm, glyphBrush, redBrush);
+
+        // 指针根部红晕 + 轴心黑盘（静态，画在针体下面）
+        bake.FillEllipse(new Ellipse(new Vector2(CenterX, CenterY), 42f, 42f), GetNeedleHaloBrush(bake));
+        bake.FillEllipse(
+            new Ellipse(new Vector2(CenterX, CenterY), 19f, 19f),
+            GetBrush(bake, new Color4(8f / 255f, 9f / 255f, 9f / 255f, 1f)));
+
+        DrawLcdWindow(bake);
+
+        DrawTextBlock(bake, "RPM", _captionFormat, captionBrush, CenterX, 142f, 163.8f, 24.57f);
+        DrawTextBlock(bake, "x1000", _captionSmallFormat, captionBrush, CenterX, 160.68f, 112.32f, 21.06f);
+        DrawTextBlock(bake, "km/h", _unitFormat, unitBrush, CenterX, 406.65f, 155.9f, 26.7f);
+
+        // ── 增压表静态部分 ──
+        bake.Transform = Matrix3x2.CreateScale(BoostScale)
+            * Matrix3x2.CreateTranslation(BoostTranslateX, BoostTranslateY)
+            * world;
+
+        if (_boostBandBlue is not null)
+        {
+            bake.FillGeometry(_boostBandBlue, GetBrush(bake, BandBlueColor));
+        }
+
+        if (_boostBandRed is not null)
+        {
+            bake.FillGeometry(_boostBandRed, GetBrush(bake, BandRedColor));
+        }
+
+        DrawBoostTicks(bake, tickBrush, redBrush);
+
+        ID2D1PathGeometry? zero = _glyphs.DialGlyph(bake, '0');
+        if (zero is not null)
+        {
+            Vector2 p = PointOnCircle(BoostCenterX, BoostCenterY, BoostLabelRadius, 0f);
+            Matrix3x2 inner = bake.Transform;
+            bake.Transform = Matrix3x2.CreateScale(BoostZeroScale)
+                * Matrix3x2.CreateTranslation(p.X - (GlyphBoxWidth * 0.5f * BoostZeroScale), p.Y - (GlyphBaseline * BoostZeroScale))
+                * inner;
+            DrawStroke(bake, zero, glyphBrush, 4.4f);
+            bake.Transform = inner;
+        }
+
+        DrawTextBlock(bake, "−", _boostSignFormat, captionBrush, 98.3f, 298f, 40f, 34f);
+        DrawTextBlock(bake, "+", _boostSignFormat, captionBrush, 157.7f, 298f, 40f, 34f);
+
+        bake.FillEllipse(
+            new Ellipse(new Vector2(BoostCenterX, BoostCenterY), 9f, 9f),
+            GetBrush(bake, new Color4(8f / 255f, 9f / 255f, 9f / 255f, 1f)));
+        bake.FillEllipse(new Ellipse(new Vector2(BoostCenterX, BoostCenterY), 20f, 20f), GetBoostNeedleHaloBrush(bake));
+
+        DrawTextBlock(bake, "BOOST", _boostCaptionFormat, captionBrush, BoostCenterX, 330f, 120f, 20f);
+
+        bake.Transform = world;
+    }
+
+    /// <summary>主表每帧变化的部分：只有指针针体。</summary>
+    private void DrawDynamicMain(
+        ID2D1RenderTarget target,
+        float rpmRatio,
+        int speedKmh,
+        string gearText,
+        bool hasData)
+    {
+        DrawNeedleBody(target, rpmRatio);
+        DrawSpeedDigits(target, speedKmh, hasData);
+        DrawGearDigits(target, gearText, hasData);
+    }
+
+    /// <summary>增压表每帧变化的部分：只有指针针体。</summary>
+    private void DrawDynamicBoost(ID2D1RenderTarget target, float boostBar, bool hasBoost)
+    {
+        DrawBoostNeedleBody(target, boostBar, hasBoost);
+    }
+
+    private void ReleaseStaticLayer()
+    {
+        // 注意顺序与容错：_staticLayer 来自 _staticLayerTarget.Bitmap，
+        // 二者生命周期绑在一起。先释放位图再释放 target；两个都置空防止重复释放。
+        // （Vortice 的 Bitmap 是 RCW，Dispose 多次通常无害，但这里显式置空更稳。）
+        try
+        {
+            _staticLayer?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException
+            or InvalidOperationException
+            or IOException)
+        {
+            // 位图可能已随 target 失效，忽略即可。
+        }
+
+        _staticLayer = null;
+
+        try
+        {
+            _staticLayerTarget?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException
+            or InvalidOperationException
+            or IOException)
+        {
+        }
+
+        _staticLayerTarget = null;
+        _staticLayerValid = false;
+        _staticLayerWidth = 0;
+        _staticLayerHeight = 0;
+        _bakedGeneration = -1;
+    }
+    /// <summary>档位文案：-1→R、0→N、1..10 原样、11 是换挡瞬间，保持上一帧。</summary>
+    private string FormatGear(int gear)
+        => _gearFormatter.Format(gear);
 
     private void DrawMainDtr(
         ID2D1RenderTarget target,
-        float maxRpm,
+        float spanRpm,
         float redlineRpm,
         float rpmRatio,
         int speedKmh,
@@ -240,11 +616,11 @@ internal sealed class Nfs19Scene : IDisposable
             target.FillGeometry(_mainBandRed, GetBrush(target, BandRedColor));
         }
 
-        DrawMainTicks(target, maxRpm, redlineRpm, tickBrush, redBrush);
+        DrawMainTicks(target, spanRpm, redlineRpm, tickBrush, redBrush);
 
-        DrawDialLabels(target, maxRpm, redlineRpm, glyphBrush, redBrush);
+        DrawDialLabels(target, spanRpm, redlineRpm, glyphBrush, redBrush);
 
-        DrawNeedle(target, rpmRatio);
+        DrawNeedleBody(target, rpmRatio);
 
         DrawLcdWindow(target);
         DrawSpeedDigits(target, speedKmh, hasData);
@@ -262,19 +638,56 @@ internal sealed class Nfs19Scene : IDisposable
     /// <summary>
     /// 主表指针：原型是三条路径（外发光宽描边 + 热渐变主体 + 亮芯），绕 (236,237) 旋转。
     /// 渐变是 userSpaceOnUse 竖直方向，因此旋转前先把渐变轴建在指针的竖直位置上。
+    /// 红晕与轴心黑盘已移入静态层烘焙，这里只画针体本身。
     /// </summary>
-    private void DrawNeedle(ID2D1RenderTarget target, float ratio)
+    private void DrawNeedleBody(ID2D1RenderTarget target, float ratio)
     {
         float angle = AngleStart + (Math.Clamp(ratio, 0f, 1f) * AngleSweep);
 
-        // 指针根部红晕（原型 r=42 的 radialGradient），先画，压在指针下面
-        using (ID2D1GradientStopCollection haloStops = target.CreateGradientStopCollection(
+        Matrix3x2 parent = target.Transform;
+        target.Transform = Matrix3x2.CreateRotation(angle * MathF.PI / 180f, new Vector2(CenterX, CenterY)) * parent;
+
+        ID2D1LinearGradientBrush bodyBrush = GetNeedleBodyBrush(target);
+        ID2D1PathGeometry body = BuildNeedleBody(target);
+
+        // 指针本身够粗，宽描边不会糊；适度加一层贴边柔光即可（22/14 那种会成光带）。
+        float bodyOpacity = bodyBrush.Opacity;
+        try
+        {
+            bodyBrush.Opacity = bodyOpacity * 0.14f;
+            DrawStroke(target, body, bodyBrush, 13f);
+            bodyBrush.Opacity = bodyOpacity * 0.22f;
+            DrawStroke(target, body, bodyBrush, 8f);
+        }
+        finally
+        {
+            bodyBrush.Opacity = bodyOpacity;
+        }
+
+        target.FillGeometry(body, bodyBrush);
+
+        ID2D1LinearGradientBrush coreBrush = GetNeedleCoreBrush(target);
+        target.FillGeometry(BuildNeedleCore(target), coreBrush);
+
+        target.Transform = parent;
+    }
+
+    /// <summary>指针根部红晕 radial（3 stops，半径 42）。固定几何，建一次即可。</summary>
+    private ID2D1RadialGradientBrush GetNeedleHaloBrush(ID2D1RenderTarget target)
+    {
+        if (_needleHaloBrush is not null)
+        {
+            return _needleHaloBrush;
+        }
+
+        using ID2D1GradientStopCollection haloStops = target.CreateGradientStopCollection(
         [
             new GradientStop { Position = 0f, Color = new Color4(1f, 0x53 / 255f, 0x34 / 255f, 0.54f) },
             new GradientStop { Position = 0.45f, Color = new Color4(1f, 0x39 / 255f, 0x2B / 255f, 0.27f) },
             new GradientStop { Position = 1f, Color = new Color4(1f, 0x30 / 255f, 0x28 / 255f, 0f) },
-        ]))
-        using (ID2D1RadialGradientBrush halo = target.CreateRadialGradientBrush(
+        ]);
+
+        _needleHaloBrush = target.CreateRadialGradientBrush(
             new RadialGradientBrushProperties
             {
                 Center = new Vector2(CenterX, CenterY),
@@ -282,65 +695,69 @@ internal sealed class Nfs19Scene : IDisposable
                 RadiusX = 42f,
                 RadiusY = 42f,
             },
-            haloStops))
+            haloStops);
+
+        return _needleHaloBrush;
+    }
+
+    /// <summary>指针主体 linear（5 stops，竖直轴）。固定轴，建一次即可。</summary>
+    private ID2D1LinearGradientBrush GetNeedleBodyBrush(ID2D1RenderTarget target)
+    {
+        if (_needleBodyBrush is not null)
         {
-            target.FillEllipse(new Ellipse(new Vector2(CenterX, CenterY), 42f, 42f), halo);
+            return _needleBodyBrush;
         }
 
-        // 轴心黑盘先画，指针再从它上面穿过——否则指针根部会被这块圆盖住
-        target.FillEllipse(
-            new Ellipse(new Vector2(CenterX, CenterY), 19f, 19f),
-            GetBrush(target, new Color4(8f / 255f, 9f / 255f, 9f / 255f, 1f)));
-
-        Matrix3x2 parent = target.Transform;
-        target.Transform = Matrix3x2.CreateRotation(angle * MathF.PI / 180f, new Vector2(CenterX, CenterY)) * parent;
-
-        using (ID2D1GradientStopCollection bodyStops = target.CreateGradientStopCollection(
+        using ID2D1GradientStopCollection bodyStops = target.CreateGradientStopCollection(
         [
             new GradientStop { Position = 0f, Color = new Color4(1f, 0x4A / 255f, 0x4A / 255f, 0.60f) },
             new GradientStop { Position = 0.45f, Color = new Color4(1f, 0x52 / 255f, 0x45 / 255f, 1f) },
             new GradientStop { Position = 0.80f, Color = new Color4(1f, 0x6A / 255f, 0x48 / 255f, 1f) },
             new GradientStop { Position = 0.88f, Color = new Color4(1f, 0x7F / 255f, 0x52 / 255f, 1f) },
             new GradientStop { Position = 1f, Color = new Color4(0xCF / 255f, 0x3A / 255f, 0x33 / 255f, 0.90f) },
-        ]))
-        using (ID2D1LinearGradientBrush bodyBrush = target.CreateLinearGradientBrush(
+        ]);
+
+        _needleBodyBrush = target.CreateLinearGradientBrush(
             new LinearGradientBrushProperties
             {
                 StartPoint = new Vector2(CenterX, NeedleTipY),
                 EndPoint = new Vector2(CenterX, NeedleTailY),
             },
-            bodyStops))
+            bodyStops);
+
+        return _needleBodyBrush;
+    }
+
+    /// <summary>
+    /// 针芯 linear（与针体同一组颜色，透明度固定 0.5）。
+    /// 不能与针体共用一个画刷对象 —— 两者 Opacity 不同，共用会互相踩。
+    /// </summary>
+    private ID2D1LinearGradientBrush GetNeedleCoreBrush(ID2D1RenderTarget target)
+    {
+        if (_needleCoreBrush is not null)
         {
-            ID2D1PathGeometry body = BuildNeedleBody(target);
-
-            // 指针本身够粗，宽描边不会糊；适度加一层贴边柔光即可（22/14 那种会成光带）。
-            float bodyOpacity = bodyBrush.Opacity;
-            try
-            {
-                bodyBrush.Opacity = bodyOpacity * 0.14f;
-                DrawStroke(target, body, bodyBrush, 13f);
-                bodyBrush.Opacity = bodyOpacity * 0.22f;
-                DrawStroke(target, body, bodyBrush, 8f);
-            }
-            finally
-            {
-                bodyBrush.Opacity = bodyOpacity;
-            }
-
-            target.FillGeometry(body, bodyBrush);
-
-            using ID2D1LinearGradientBrush coreBrush = target.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties
-                {
-                    StartPoint = new Vector2(CenterX, NeedleTipY),
-                    EndPoint = new Vector2(CenterX, NeedleTailY),
-                },
-                bodyStops);
-            coreBrush.Opacity = 0.5f;
-            target.FillGeometry(BuildNeedleCore(target), coreBrush);
+            return _needleCoreBrush;
         }
 
-        target.Transform = parent;
+        using ID2D1GradientStopCollection coreStops = target.CreateGradientStopCollection(
+        [
+            new GradientStop { Position = 0f, Color = new Color4(1f, 0x4A / 255f, 0x4A / 255f, 0.60f) },
+            new GradientStop { Position = 0.45f, Color = new Color4(1f, 0x52 / 255f, 0x45 / 255f, 1f) },
+            new GradientStop { Position = 0.80f, Color = new Color4(1f, 0x6A / 255f, 0x48 / 255f, 1f) },
+            new GradientStop { Position = 0.88f, Color = new Color4(1f, 0x7F / 255f, 0x52 / 255f, 1f) },
+            new GradientStop { Position = 1f, Color = new Color4(0xCF / 255f, 0x3A / 255f, 0x33 / 255f, 0.90f) },
+        ]);
+
+        _needleCoreBrush = target.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties
+            {
+                StartPoint = new Vector2(CenterX, NeedleTipY),
+                EndPoint = new Vector2(CenterX, NeedleTailY),
+            },
+            coreStops);
+        _needleCoreBrush.Opacity = 0.5f;
+
+        return _needleCoreBrush;
     }
 
     private ID2D1PathGeometry BuildNeedleBody(ID2D1RenderTarget target)
@@ -434,7 +851,7 @@ internal sealed class Nfs19Scene : IDisposable
             new Ellipse(new Vector2(BoostCenterX, BoostCenterY), 9f, 9f),
             GetBrush(target, new Color4(8f / 255f, 9f / 255f, 9f / 255f, 1f)));
 
-        DrawBoostNeedle(target, boostBar, hasBoost);
+        DrawBoostNeedleBody(target, boostBar, hasBoost);
 
         DrawTextBlock(target, "BOOST", _boostCaptionFormat, captionBrush, BoostCenterX, 330f, 120f, 20f);
 
@@ -444,31 +861,13 @@ internal sealed class Nfs19Scene : IDisposable
     /// <summary>
     /// 增压表指针：0 点为正上方的“0”字形，左半区 0→-2.0、右半区 0→+2.0，各占 120°。
     /// 不夹取量程——超过 ±2.0 允许指针继续外摆（高级涡轮车才可能爆表）。
+    /// 红晕已移入静态层烘焙，这里只画针体本身。
     /// </summary>
-    private void DrawBoostNeedle(ID2D1RenderTarget target, float boostBar, bool hasBoost)
+    private void DrawBoostNeedleBody(ID2D1RenderTarget target, float boostBar, bool hasBoost)
     {
         // 无增压车辆：指针稳定停在正上方 0，不跟随漂移的原始值
         float value = hasBoost ? boostBar / BoostFullScaleBar : 0f;
         float angle = value * BoostAngle;
-
-        using ID2D1GradientStopCollection haloStops = target.CreateGradientStopCollection(
-        [
-            new GradientStop { Position = 0f, Color = new Color4(1f, 0x53 / 255f, 0x34 / 255f, 0.54f) },
-            new GradientStop { Position = 0.45f, Color = new Color4(1f, 0x39 / 255f, 0x2B / 255f, 0.27f) },
-            new GradientStop { Position = 1f, Color = new Color4(1f, 0x30 / 255f, 0x28 / 255f, 0f) },
-        ]);
-        using (ID2D1RadialGradientBrush halo = target.CreateRadialGradientBrush(
-            new RadialGradientBrushProperties
-            {
-                Center = new Vector2(BoostCenterX, BoostCenterY),
-                GradientOriginOffset = Vector2.Zero,
-                RadiusX = 20f,
-                RadiusY = 20f,
-            },
-            haloStops))
-        {
-            target.FillEllipse(new Ellipse(new Vector2(BoostCenterX, BoostCenterY), 20f, 20f), halo);
-        }
 
         ID2D1PathGeometry? body = BuildBoostNeedleBody(target);
         ID2D1PathGeometry? core = BuildBoostNeedleCore(target);
@@ -480,41 +879,83 @@ internal sealed class Nfs19Scene : IDisposable
         Matrix3x2 parent = target.Transform;
         target.Transform = Matrix3x2.CreateRotation(angle * MathF.PI / 180f, new Vector2(BoostCenterX, BoostCenterY)) * parent;
 
-        using (ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
+        ID2D1LinearGradientBrush brush = GetBoostNeedleBrush(target);
+
+        // 原型 boostGlow：模糊 1.9 的红光，用两层宽描边近似
+        float baseOpacity = brush.Opacity;
+        try
+        {
+            brush.Opacity = baseOpacity * 0.12f;
+            DrawStroke(target, body, brush, 6f);
+            brush.Opacity = baseOpacity * 0.20f;
+            DrawStroke(target, body, brush, 4f);
+        }
+        finally
+        {
+            brush.Opacity = baseOpacity;
+        }
+
+        target.FillGeometry(body, brush);
+        brush.Opacity = 0.55f;
+        target.FillGeometry(core, brush);
+        brush.Opacity = baseOpacity;
+
+        target.Transform = parent;
+    }
+
+    /// <summary>增压根部红晕 radial（3 stops，半径 20）。固定几何，建一次即可。</summary>
+    private ID2D1RadialGradientBrush GetBoostNeedleHaloBrush(ID2D1RenderTarget target)
+    {
+        if (_boostNeedleHaloBrush is not null)
+        {
+            return _boostNeedleHaloBrush;
+        }
+
+        using ID2D1GradientStopCollection haloStops = target.CreateGradientStopCollection(
+        [
+            new GradientStop { Position = 0f, Color = new Color4(1f, 0x53 / 255f, 0x34 / 255f, 0.54f) },
+            new GradientStop { Position = 0.45f, Color = new Color4(1f, 0x39 / 255f, 0x2B / 255f, 0.27f) },
+            new GradientStop { Position = 1f, Color = new Color4(1f, 0x30 / 255f, 0x28 / 255f, 0f) },
+        ]);
+
+        _boostNeedleHaloBrush = target.CreateRadialGradientBrush(
+            new RadialGradientBrushProperties
+            {
+                Center = new Vector2(BoostCenterX, BoostCenterY),
+                GradientOriginOffset = Vector2.Zero,
+                RadiusX = 20f,
+                RadiusY = 20f,
+            },
+            haloStops);
+
+        return _boostNeedleHaloBrush;
+    }
+
+    /// <summary>增压针体 linear（4 stops，竖直轴）。固定轴，建一次即可。</summary>
+    private ID2D1LinearGradientBrush GetBoostNeedleBrush(ID2D1RenderTarget target)
+    {
+        if (_boostNeedleBrush is not null)
+        {
+            return _boostNeedleBrush;
+        }
+
+        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
         [
             new GradientStop { Position = 0f, Color = new Color4(1f, 0x4A / 255f, 0x4A / 255f, 0.60f) },
             new GradientStop { Position = 0.45f, Color = new Color4(1f, 0x52 / 255f, 0x45 / 255f, 1f) },
             new GradientStop { Position = 0.80f, Color = new Color4(1f, 0x6A / 255f, 0x48 / 255f, 1f) },
             new GradientStop { Position = 1f, Color = new Color4(0xCF / 255f, 0x3A / 255f, 0x33 / 255f, 0.90f) },
-        ]))
-        using (ID2D1LinearGradientBrush brush = target.CreateLinearGradientBrush(
+        ]);
+
+        _boostNeedleBrush = target.CreateLinearGradientBrush(
             new LinearGradientBrushProperties
             {
                 StartPoint = new Vector2(BoostCenterX, 239.6f),
                 EndPoint = new Vector2(BoostCenterX, 309f),
             },
-            stops))
-        {
-            // 原型 boostGlow：模糊 1.9 的红光，用两层宽描边近似
-            float baseOpacity = brush.Opacity;
-            try
-            {
-                brush.Opacity = baseOpacity * 0.12f;
-                DrawStroke(target, body, brush, 6f);
-                brush.Opacity = baseOpacity * 0.20f;
-                DrawStroke(target, body, brush, 4f);
-            }
-            finally
-            {
-                brush.Opacity = baseOpacity;
-            }
+            stops);
 
-            target.FillGeometry(body, brush);
-            brush.Opacity = 0.55f;
-            target.FillGeometry(core, brush);
-        }
-
-        target.Transform = parent;
+        return _boostNeedleBrush;
     }
 
     private ID2D1PathGeometry BuildBoostNeedleBody(ID2D1RenderTarget target)
@@ -568,17 +1009,21 @@ internal sealed class Nfs19Scene : IDisposable
     /// </summary>
     private static void DrawMainTicks(
         ID2D1RenderTarget target,
-        float maxRpm,
+        float spanRpm,
         float redlineRpm,
         ID2D1SolidColorBrush normalBrush,
         ID2D1SolidColorBrush redBrush)
     {
         const float MinorStepRpm = 500f;
 
-        for (float value = 0f; value <= maxRpm + 0.5f; value += MinorStepRpm)
+        // spanRpm 已经是整千（见 ResolveTachoSpan），所以格数直接除即可、无需取整技巧。
+        int steps = (int)Math.Round(spanRpm / MinorStepRpm);
+
+        for (int step = 0; step <= steps; step++)
         {
-            float angle = AngleStart + (value / maxRpm * AngleSweep);
-            bool major = Math.Abs(value % 1000f) < 0.5f;
+            float value = step * MinorStepRpm;
+            float angle = AngleStart + (value / spanRpm * AngleSweep);
+            bool major = step % 2 == 0;
             bool red = value >= redlineRpm;
 
             Vector2 a = PointOnCircle(CenterX, CenterY, TickOuter, angle);
@@ -590,7 +1035,6 @@ internal sealed class Nfs19Scene : IDisposable
         }
     }
 
-    /// <summary>
     /// <summary>
     /// 刻度线的辉光近似：紧贴实体线叠一层很淡的窄边，再画实体线。
     /// 注意不能用大幅加宽——刻度只有 2~3.4px 宽，宽描边会变成"变粗发虚"，
@@ -646,21 +1090,27 @@ internal sealed class Nfs19Scene : IDisposable
 
     private void DrawDialLabels(
         ID2D1RenderTarget target,
-        float maxRpm,
+        float spanRpm,
         float redlineRpm,
         ID2D1SolidColorBrush glyphBrush,
         ID2D1SolidColorBrush redBrush)
     {
         // 标签是千转整数（0、1、2…10、11），配合盘面中央的 x1000 读作"×1000 转"。
-        // 按值定位，与大刻度（每 1000 转）一一对齐；量程超一万时自动多一个千转标签。
-        const float LabelStepRpm = 1000f;
+        //
+        // spanRpm 已由 ResolveTachoSpan 抬到整千（9500 → 10000），所以：
+        //   - 格数 = spanRpm / 1000，整数除法，天然不会有「凭空多一格」或「漏掉末位」；
+        //   - 角度 = value / spanRpm，标签与刻度严格对齐。
+        // 这正是其余 9 款仪表的做法（RingScene.ResolveTachoSpan 等），之前两次改错
+        // 都是因为只调了取整方式、却没有把量程一起抬到整千。
+        int thousands = (int)Math.Round(Math.Max(spanRpm, 1000f) / 1000f);
 
-        for (float value = 0f; value <= maxRpm + 0.5f; value += LabelStepRpm)
+        for (int step = 0; step <= thousands; step++)
         {
-            float angle = AngleStart + (value / maxRpm * AngleSweep);
+            float value = step * 1000f;
+            float angle = AngleStart + (value / spanRpm * AngleSweep);
             bool red = value >= redlineRpm;
 
-            string label = ((int)Math.Round(value / 1000f)).ToString(CultureInfo.InvariantCulture);
+            string label = step.ToString(CultureInfo.InvariantCulture);
 
             Vector2 p = PointOnCircle(CenterX, CenterY, LabelRadius, angle);
             float textWidth = label.Length * GlyphBoxWidth;
@@ -694,12 +1144,33 @@ internal sealed class Nfs19Scene : IDisposable
     /// 再叠一层左上亮、右下暗的斜向高光（lcdShade）。
     /// 另按 blueGlow 用一圈外扩描边模拟窗体的发光边缘。
     /// </summary>
-    private static void DrawLcdWindow(ID2D1RenderTarget target)
+    private void DrawLcdWindow(ID2D1RenderTarget target)
     {
         RoundedRectangle rect = new(new System.Drawing.RectangleF(LcdX, LcdY, LcdWidth, LcdHeight), LcdRadius, LcdRadius);
 
-        // 原型是左右对称的横向渐变：两端亮、中间偏暗的背光液晶
-        using (ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
+        // 三组渐变（背光 / 斜向高光 / 顶部反光）全部是固定矩形上的固定轴，
+        // 建一次即可 —— 由下面的 Get*Brush 惰性方法提供缓存。
+        target.FillRoundedRectangle(rect, GetLcdBacklightBrush(target));
+
+        // 斜向高光（原型 lcdShade）：左上白、右下暗蓝，沿对角线过渡。
+        // 夜晚观感偏平，因此把高光与暗侧都加重了一档。
+        target.FillRoundedRectangle(rect, GetLcdShadeBrush(target));
+
+        // 顶部一道细高光，模拟玻璃反光（夜晚尤其明显）
+        target.FillRoundedRectangle(
+            new RoundedRectangle(new System.Drawing.RectangleF(LcdX + 3f, LcdY + 2f, LcdWidth - 6f, 12f), 3f, 3f),
+            GetLcdRimBrush(target));
+    }
+
+    /// <summary>液晶窗背光：左右对称横向渐变（两端亮、中间偏暗）。</summary>
+    private ID2D1LinearGradientBrush GetLcdBacklightBrush(ID2D1RenderTarget target)
+    {
+        if (_lcdBacklightBrush is not null)
+        {
+            return _lcdBacklightBrush;
+        }
+
+        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
         [
             new GradientStop { Position = 0f, Color = new Color4(0xB8 / 255f, 0xF0 / 255f, 1f, 1f) },
             new GradientStop { Position = 0.08f, Color = new Color4(0x85 / 255f, 0xC9 / 255f, 0xE8 / 255f, 1f) },
@@ -707,65 +1178,78 @@ internal sealed class Nfs19Scene : IDisposable
             new GradientStop { Position = 0.70f, Color = new Color4(0x6C / 255f, 0xAD / 255f, 0xD0 / 255f, 1f) },
             new GradientStop { Position = 0.93f, Color = new Color4(0x8B / 255f, 0xD0 / 255f, 0xEC / 255f, 1f) },
             new GradientStop { Position = 1f, Color = new Color4(0xB8 / 255f, 0xF0 / 255f, 1f, 1f) },
-        ]))
-        using (ID2D1LinearGradientBrush lcdBrush = target.CreateLinearGradientBrush(
+        ]);
+
+        _lcdBacklightBrush = target.CreateLinearGradientBrush(
             new LinearGradientBrushProperties
             {
                 StartPoint = new Vector2(LcdX, LcdY),
                 EndPoint = new Vector2(LcdX + LcdWidth, LcdY),
             },
-            stops))
+            stops);
+
+        return _lcdBacklightBrush;
+    }
+
+    /// <summary>液晶窗斜向高光：左上白、右下暗蓝，沿对角线过渡。</summary>
+    private ID2D1LinearGradientBrush GetLcdShadeBrush(ID2D1RenderTarget target)
+    {
+        if (_lcdShadeBrush is not null)
         {
-            target.FillRoundedRectangle(rect, lcdBrush);
+            return _lcdShadeBrush;
         }
 
-        // 斜向高光（原型 lcdShade）：左上白、右下暗蓝，沿对角线过渡。
-        // 夜晚观感偏平，因此把高光与暗侧都加重了一档。
-        using (ID2D1GradientStopCollection shadeStops = target.CreateGradientStopCollection(
+        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
         [
             new GradientStop { Position = 0f, Color = new Color4(1f, 1f, 1f, 0.42f) },
             new GradientStop { Position = 0.18f, Color = new Color4(1f, 1f, 1f, 0.20f) },
             new GradientStop { Position = 0.45f, Color = new Color4(1f, 1f, 1f, 0.06f) },
             new GradientStop { Position = 0.62f, Color = new Color4(1f, 1f, 1f, 0.10f) },
             new GradientStop { Position = 1f, Color = new Color4(0x11 / 255f, 0x2E / 255f, 0x48 / 255f, 0.30f) },
-        ]))
-        using (ID2D1LinearGradientBrush shadeBrush = target.CreateLinearGradientBrush(
+        ]);
+
+        _lcdShadeBrush = target.CreateLinearGradientBrush(
             new LinearGradientBrushProperties
             {
                 StartPoint = new Vector2(LcdX, LcdY),
                 EndPoint = new Vector2(LcdX + LcdWidth, LcdY + LcdHeight),
             },
-            shadeStops))
+            stops);
+
+        return _lcdShadeBrush;
+    }
+
+    /// <summary>液晶窗顶部细高光（玻璃反光）。</summary>
+    private ID2D1LinearGradientBrush GetLcdRimBrush(ID2D1RenderTarget target)
+    {
+        if (_lcdRimBrush is not null)
         {
-            target.FillRoundedRectangle(rect, shadeBrush);
+            return _lcdRimBrush;
         }
 
-        // 顶部一道细高光，模拟玻璃反光（夜晚尤其明显）
-        using (ID2D1GradientStopCollection rimStops = target.CreateGradientStopCollection(
+        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
         [
             new GradientStop { Position = 0f, Color = new Color4(1f, 1f, 1f, 0.55f) },
             new GradientStop { Position = 1f, Color = new Color4(1f, 1f, 1f, 0f) },
-        ]))
-        using (ID2D1LinearGradientBrush rimBrush = target.CreateLinearGradientBrush(
+        ]);
+
+        _lcdRimBrush = target.CreateLinearGradientBrush(
             new LinearGradientBrushProperties
             {
                 StartPoint = new Vector2(LcdX, LcdY + 2f),
                 EndPoint = new Vector2(LcdX, LcdY + 14f),
             },
-            rimStops))
-        {
-            target.FillRoundedRectangle(
-                new RoundedRectangle(new System.Drawing.RectangleF(LcdX + 3f, LcdY + 2f, LcdWidth - 6f, 12f), 3f, 3f),
-                rimBrush);
-        }
+            stops);
+
+        return _lcdRimBrush;
     }
 
     private void DrawSpeedDigits(ID2D1RenderTarget target, int speed, bool hasData)
     {
         // 固定三位槽位，不足补 0；无数据时全灭（保留底影）
         string text = hasData
-            ? Math.Clamp(speed, 0, 999).ToString("D3", CultureInfo.InvariantCulture)
-            : "000";
+            ? SpeedTexts[Math.Clamp(speed, 0, 999)]
+            : SpeedTexts[0];
 
         for (int i = 0; i < 3; i++)
         {
@@ -935,10 +1419,35 @@ internal sealed class Nfs19Scene : IDisposable
         return (float)Math.Clamp(ratio, 0.5, 1.0) * maxRpm;
     }
 
-    private void EnsureGeometry(ID2D1RenderTarget target, float maxRpm, float redlineRpm)
+    /// <summary>
+    /// 表盘量程：按千转**向上取整**，夹在 4~16 之间（与环表 / ES / 咬地鲨同一口径）。
+    /// <para>
+    /// **为什么必须抬到整千**（2026-12-08 用户提问点破的坑）：
+    /// 盘面上的数字是整千读数（0、1、2…10），指针和红区却按真实转速定位。
+    /// 如果量程直接用 9500 这种带零头的值，最后一个整千标签（10）就会落到盘外，
+    /// 只剩 0~9 —— 用户看到的现象就是「万转车只显示到 9」。
+    /// </para>
+    /// <para>
+    /// 之前的两次错误尝试都源于**只拿 Ceiling 去数格数、却没把量程一起抬到整千**：
+    /// 9500 的数出 10 格却按 9500 铺角度，等于凭空多画一个到不了的标签。
+    /// 正确做法是「量程抬到 10000 + 按 10000 均匀铺」，两者必须成套出现。
+    /// </para>
+    /// <para>
+    /// 与 <c>RingScene.ResolveTachoSpan</c> / <c>EsScene</c> / <c>AltezzaScene</c> 实现一致；
+    /// 各场景**有意各留一份**（不抽公共方法），因为它们对量程范围的夹取上下限不同。
+    /// </para>
+    /// </summary>
+    private static float ResolveTachoSpan(float maxRpm)
+    {
+        int thousands = (int)Math.Ceiling(Math.Max(maxRpm, 1000f) / 1000f);
+        thousands = Math.Clamp(thousands, 4, 16);
+        return thousands * 1000f;
+    }
+
+    private void EnsureGeometry(ID2D1RenderTarget target, float spanRpm, float redlineRpm)
     {
         if (_geometryBuilt
-            && Math.Abs(_cachedMaxRpm - maxRpm) < 0.5f
+            && Math.Abs(_cachedSpanRpm - spanRpm) < 0.5f
             && Math.Abs(_cachedRedlineRpm - redlineRpm) < 0.5f)
         {
             return;
@@ -957,7 +1466,7 @@ internal sealed class Nfs19Scene : IDisposable
         _boostNeedleBody = null;
         _boostNeedleCore = null;
 
-        float split = AngleStart + (redlineRpm / maxRpm * AngleSweep);
+        float split = AngleStart + (Math.Clamp(redlineRpm, 0f, spanRpm) / spanRpm * AngleSweep);
         float blueStart = AngleStart - BandPad;
         float redEnd = AngleStart + AngleSweep + BandPad;
 
@@ -969,9 +1478,12 @@ internal sealed class Nfs19Scene : IDisposable
         _boostBandBlue = BuildSector(target, boostLeft + BoostBandRedWidth, boostRight - BoostBandRedWidth, BoostBandOuter, BoostBandInner, BoostCenterX, BoostCenterY);
         _boostBandRed = BuildSector(target, boostLeft, boostLeft + BoostBandRedWidth, BoostBandOuter, BoostBandInner, BoostCenterX, BoostCenterY);
 
-        _cachedMaxRpm = maxRpm;
+        _cachedSpanRpm = spanRpm;
         _cachedRedlineRpm = redlineRpm;
         _geometryBuilt = true;
+
+        // 几何变了 → 静态层必须重烘焙（刻度/字形/色带全都依赖这两值）。
+        _geometryGeneration++;
     }
 
     /// <summary>环形扇区：蓝段截止红线、红段从红线到末端，内沿停在数字中线。</summary>
@@ -1034,7 +1546,13 @@ internal sealed class Nfs19Scene : IDisposable
         return brush;
     }
 
-    public void Dispose()
+    /// <summary>
+    /// 把画刷缓存整体作废。**烘焙静态层时必须在切 target 前后调用一次**：
+    /// <see cref="GetBrush"/> 建的画刷绑定在建它时那个 render target 上，
+    /// 若烘焙过程中用同一份缓存，就会出现「烘焙画刷贴到主 target」的串台，
+    /// 轻则颜色错乱，重则渲染目标不匹配异常。
+    /// </summary>
+    private void InvalidateBrushCache()
     {
         foreach (ID2D1SolidColorBrush brush in _brushCache.Values)
         {
@@ -1042,21 +1560,122 @@ internal sealed class Nfs19Scene : IDisposable
         }
 
         _brushCache.Clear();
+    }
 
+    /// <summary>
+    /// 作废**全部**画刷（含渐变画刷）。切 target 时必须连渐变一起作废 ——
+    /// D2D 画刷与创建它的 render target 绑定，跨 target 使用会导致设备错误
+    /// 并使进程退出（2026-12-08 实测崩溃）。烘焙前、烘焙后、 Dispose 各调一次。
+    /// </summary>
+    private void InvalidateAllBrushes()
+    {
+        InvalidateBrushCache();
+
+        _needleHaloBrush?.Dispose();
+        _needleBodyBrush?.Dispose();
+        _needleCoreBrush?.Dispose();
+        _boostNeedleHaloBrush?.Dispose();
+        _boostNeedleBrush?.Dispose();
+        _lcdBacklightBrush?.Dispose();
+        _lcdShadeBrush?.Dispose();
+        _lcdRimBrush?.Dispose();
+        _needleHaloBrush = null;
+        _needleBodyBrush = null;
+        _needleCoreBrush = null;
+        _boostNeedleHaloBrush = null;
+        _boostNeedleBrush = null;
+        _lcdBacklightBrush = null;
+        _lcdShadeBrush = null;
+        _lcdRimBrush = null;
+    }
+
+    internal void InvalidateDeviceResources()
+    {
+        ReleaseStaticLayer();
+        InvalidateAllBrushes();
+
+        // 几何与 StrokeStyle 都是 **factory** 创建的对象。设备重建会换一个新
+        // ID2D1Factory（GpuOverlayWindow.ReleaseD3DResources 把它 Dispose 掉再重建），
+        // 而 Direct2D 的规矩是「同一 factory 创建的设备无关资源，才能与该 factory
+        // 的设备相关资源一起用」。旧 factory 的几何留着虽然不立刻崩（FillGeometry
+        // 不校验、几何也不持有设备指针），但那是规范外的用法，不能依赖。
+        // 所以这里一并释放，并**必须**清掉 _geometryBuilt 缓存键 ——
+        // 否则 EnsureGeometry 会认为几何还有效直接 return，几何变 null 就整块不画。
+        ReleaseFactoryResources();
+        _glyphs.InvalidateDeviceResources();
+    }
+
+    /// <summary>
+    /// 释放在 <see cref="EnsureGeometry"/> / <see cref="DrawStroke"/> 里按当前 factory
+    /// 创建、并长期缓存的几何与描边样式，同时清掉重建判据。
+    /// <para>
+    /// 只做释放与清键，不负责重建：重建由下一帧 <see cref="EnsureGeometry"/>
+    /// 与惰性 <c>_roundStroke ??=</c> 自然完成。
+    /// </para>
+    /// </summary>
+    private void ReleaseFactoryResources()
+    {
         _mainBandBlue?.Dispose();
+        _mainBandBlue = null;
         _mainBandRed?.Dispose();
+        _mainBandRed = null;
         _boostBandBlue?.Dispose();
+        _boostBandBlue = null;
         _boostBandRed?.Dispose();
+        _boostBandRed = null;
         _needleBody?.Dispose();
+        _needleBody = null;
         _needleCore?.Dispose();
+        _needleCore = null;
         _boostNeedleBody?.Dispose();
+        _boostNeedleBody = null;
         _boostNeedleCore?.Dispose();
+        _boostNeedleCore = null;
         _roundStroke?.Dispose();
+        _roundStroke = null;
 
-        _captionFormat?.Dispose();
-        _captionSmallFormat?.Dispose();
-        _unitFormat?.Dispose();
-        _boostCaptionFormat?.Dispose();
-        _boostSignFormat?.Dispose();
+        _geometryBuilt = false;
+        _cachedSpanRpm = 0f;
+        _cachedRedlineRpm = 0f;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        try
+        {
+            ReleaseStaticLayer();
+
+            // 纯色 + 渐变画刷一起释放（渐变里也含各画的 GradientStopCollection）；
+            // 不要在这里再手动逐个 Dispose，否则与 InvalidateAllBrushes 重复释放。
+            InvalidateAllBrushes();
+
+            // 几何 / StrokeStyle 与设备重建走同一份释放清单，避免两处各写一遍日后改漏。
+            ReleaseFactoryResources();
+
+            _captionFormat?.Dispose();
+            _captionFormat = null;
+            _captionSmallFormat?.Dispose();
+            _captionSmallFormat = null;
+            _unitFormat?.Dispose();
+            _unitFormat = null;
+            _boostCaptionFormat?.Dispose();
+            _boostCaptionFormat = null;
+            _boostSignFormat?.Dispose();
+            _boostSignFormat = null;
+            _glyphs.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException
+            or SharpGenException
+            or InvalidOperationException
+            or IOException)
+        {
+            ForzaOverlay.Core.Logging.Diagnostics.Write("NFS19 场景释放失败: " + ex);
+        }
     }
 }

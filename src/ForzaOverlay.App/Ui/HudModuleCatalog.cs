@@ -23,6 +23,23 @@ public sealed class HudModuleDescriptor
 
 public static class HudModuleCatalog
 {
+    public static readonly (HudInstrumentStyle Style, string Label)[] InstrumentStyles =
+    [
+        (HudInstrumentStyle.Classic, "经典"),
+        (HudInstrumentStyle.Festival, "GHOST LADDER"),
+        (HudInstrumentStyle.ShiftTree, "SHIFT TREE"),
+        (HudInstrumentStyle.Nfs19, "仿NFS19"),
+        (HudInstrumentStyle.Altezza, "咬地鲨"),
+        (HudInstrumentStyle.Es, "ES"),
+        (HudInstrumentStyle.Ring, "极简弧环"),
+        (HudInstrumentStyle.DriftChain, "漂移锁链"),
+        (HudInstrumentStyle.TokyoNeon, "东京霓虹"),
+        (HudInstrumentStyle.RallyKing, "Rally King"),
+        (HudInstrumentStyle.TougeJdm, "峠道 JDM"),
+        (HudInstrumentStyle.TimeAttack, "Time Attack"),
+        (HudInstrumentStyle.GridArray, "格阵 GRID-6"),
+    ];
+
     public static IReadOnlyList<HudModuleDescriptor> Modules { get; } = new List<HudModuleDescriptor>
     {
         new()

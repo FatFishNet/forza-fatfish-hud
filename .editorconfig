@@ -1,0 +1,32 @@
+root = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+charset = utf-8
+dotnet_diagnostic.IDE0005.severity = warning
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+dotnet_diagnostic.IDE1006.severity = warning
+dotnet_diagnostic.IDE0055.severity = suggestion
+
+# IDE0005 false positives: these usings are referenced in code but the analyzer
+# incorrectly reports them (verified by compiler CS0103/CS0246 when removed).
+[src/ForzaOverlay.App/Rendering/GhostPanel.cs]
+dotnet_diagnostic.IDE0005.severity = none
+
+[src/ForzaOverlay.App/Rendering/ShiftTreePanel.cs]
+dotnet_diagnostic.IDE0005.severity = none
+
+[tools/verify/ScreenCapture.cs]
+dotnet_diagnostic.IDE0005.severity = none
+
+[tools/verify/FakeGameWindow.cs]
+dotnet_diagnostic.IDE0005.severity = none
+
+[*.{csproj,props,targets,sln}]
+indent_style = space
+indent_size = 2
+end_of_line = lf
+charset = utf-8

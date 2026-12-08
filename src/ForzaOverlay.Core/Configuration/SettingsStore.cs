@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ForzaOverlay.Core.Logging;
 
 namespace ForzaOverlay.Core.Configuration;
 
@@ -25,25 +26,55 @@ public static class SettingsStore
         return exeDirectory;
     }
 
-    public static AppSettings Load()
+    public static AppSettings Load(string? path = null)
     {
+        path ??= GetConfigFilePath();
         try
         {
-            string path = GetConfigFilePath();
             if (!File.Exists(path))
             {
                 return new AppSettings();
             }
 
-            string json = File.ReadAllText(path);
-            AppSettings settings = JsonSerializer.Deserialize<AppSettings>(json, SerializerOptions) ?? new AppSettings();
-            Normalize(settings);
-            return settings;
+            return LoadFile(path);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            return new AppSettings();
+            Diagnostics.Write($"配置加载失败，将尝试备份恢复: {path}；{ex.Message}");
+            string? corruptPath = AtomicFileWriter.BackupCorruptFile(path);
+            if (corruptPath is not null)
+            {
+                Diagnostics.Write($"损坏配置已备份: {corruptPath}");
+            }
+
+            string backupPath = path + ".bak";
+            if (!File.Exists(backupPath))
+            {
+                return new AppSettings();
+            }
+
+            try
+            {
+                AppSettings restored = LoadFile(backupPath);
+                Diagnostics.Write($"配置已从备份恢复: {backupPath}");
+                return restored;
+            }
+            catch (Exception backupException) when (backupException is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                string? corruptBackup = AtomicFileWriter.BackupCorruptFile(backupPath);
+                Diagnostics.Write($"配置备份也无法读取，回落默认值: {backupPath}；{backupException.Message}"
+                    + (corruptBackup is null ? string.Empty : $"；损坏备份已另存: {corruptBackup}"));
+                return new AppSettings();
+            }
         }
+    }
+
+    private static AppSettings LoadFile(string path)
+    {
+        string json = File.ReadAllText(path);
+        AppSettings settings = JsonSerializer.Deserialize<AppSettings>(json, SerializerOptions) ?? new AppSettings();
+        Normalize(settings);
+        return settings;
     }
 
     /// <summary>
@@ -57,7 +88,7 @@ public static class SettingsStore
     /// `HasLearnedCut` / `GetCutInfo` 那次事故的同款结构。
     /// </para>
     /// <para>
-    /// 只处理**枚举越界**这种确定错的值，不碰用户真实的布局与数值设置 ——
+    /// 显式 <c>null</c> 补默认值，枚举/数值越界夹回合法范围；不碰用户真实的布局与数值设置 ——
     /// 布局数据是用户手调的，任何「纠正」都算改用户的东西。
     /// </para>
     /// <para>
@@ -69,6 +100,27 @@ public static class SettingsStore
     /// </summary>
     public static void Normalize(AppSettings settings)
     {
+        // JSON 显式写 null 会绕过属性初始化器；归一化把整棵配置树补回默认值。
+        // 反射遍历让以后新增的 Profile / 模块自动纳入，不必再补一长串判空。
+        AppSettings defaults = new();
+        foreach (System.Reflection.PropertyInfo property in typeof(AppSettings).GetProperties())
+        {
+            if (!property.CanWrite)
+            {
+                continue; // ActiveLayout 是只读投影，由下面的 Profile 归一自然得到正确值。
+            }
+
+            if (property.PropertyType == typeof(HudLayoutProfile))
+            {
+                RestoreProfileIfNull(property, settings, defaults);
+            }
+            else if (property.PropertyType == typeof(string))
+            {
+                property.SetValue(settings, (string?)property.GetValue(settings)
+                    ?? (string?)property.GetValue(defaults));
+            }
+        }
+
         // 已废弃的 1（原 Vtec）与任何未定义值统一归到 Off。
         if (settings.ShiftHintStyle is not (HudShiftHintStyle.Off or HudShiftHintStyle.Rgb3))
         {
@@ -85,23 +137,51 @@ public static class SettingsStore
         settings.HudAspectRatio = Math.Clamp(settings.HudAspectRatio, 0, 5);
     }
 
-    public static bool Save(AppSettings settings)
+    private static void RestoreProfileIfNull(
+        System.Reflection.PropertyInfo property,
+        AppSettings settings,
+        AppSettings defaults)
+    {
+        var profile = (HudLayoutProfile?)property.GetValue(settings)
+            ?? (HudLayoutProfile?)property.GetValue(defaults)
+            ?? throw new InvalidOperationException($"默认配置缺少 {property.Name}");
+        property.SetValue(settings, profile);
+
+        // 即使 Profile 本身非 null，JSON 里的单个模块也可能显式写成 null；
+        // 因此每个 Profile 都必须继续检查子模块，不能只在整份 Profile 缺失时处理。
+        HudLayoutProfile defaultProfile = new();
+        foreach (System.Reflection.PropertyInfo moduleProperty in typeof(HudLayoutProfile).GetProperties())
+        {
+            if (moduleProperty.PropertyType == typeof(HudModuleLayout))
+            {
+                RestoreModuleIfNull(moduleProperty, profile, defaultProfile);
+            }
+        }
+    }
+
+    private static void RestoreModuleIfNull(
+        System.Reflection.PropertyInfo moduleProperty,
+        HudLayoutProfile profile,
+        HudLayoutProfile defaultProfile)
+    {
+        if (moduleProperty.GetValue(profile) is null)
+        {
+            moduleProperty.SetValue(profile, moduleProperty.GetValue(defaultProfile));
+        }
+    }
+
+    public static bool Save(AppSettings settings, string? path = null)
     {
         try
         {
-            string path = GetConfigFilePath();
-            string? directory = Path.GetDirectoryName(path);
-            if (directory is not null)
-            {
-                Directory.CreateDirectory(directory);
-            }
-
+            path ??= GetConfigFilePath();
             string json = JsonSerializer.Serialize(settings, SerializerOptions);
-            File.WriteAllText(path, json);
+            AtomicFileWriter.WriteAllText(path, json);
             return true;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            Diagnostics.Write("配置保存失败: " + ex.Message);
             return false;
         }
     }
