@@ -59,6 +59,7 @@ Forza Fat Fish HUD —— Forza Horizon 4/5/6 实时遥测 HUD 悬浮层，C# / 
 | 写/改 `tools/selftest`、跑 snapshot/verify/judge | `agent_docs/lessons/testing.md`（17 条）+ `tools/README.md` |
 | 改 `Diagnostics/**`、`PerformanceMonitor`、排查卡顿 | `agent_docs/lessons/performance.md`（7 条） |
 | 查目录结构、模块清单、字段覆盖 | `docs/项目地图.md`（唯一权威） |
+| **查「已确认要做但还没动工」的功能** | **`docs/待办清单.md`** |
 | 查 UI 规范 | `docs/UI统一标准.md` |
 | 查东京霓虹的实现细节与校准数据 | `docs/东京霓虹规格.md` |
 | 整理本项目文档 / 判断该写哪个文件 | `docs/项目文档与 Agent 指令整理规范.md` |
