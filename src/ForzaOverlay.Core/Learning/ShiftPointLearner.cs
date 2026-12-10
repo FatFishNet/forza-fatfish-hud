@@ -153,6 +153,47 @@ public sealed class ShiftPointLearner : IDisposable
     /// </summary>
     private const int MaxShiftSamples = 10;
 
+    /// <summary>
+    /// 量程窗口长度（毫秒）。**2026-12-10 起量程不再「只升不降」**，改为「最近这么久的最大值」。
+    /// <para>
+    /// 起因（用户实测）：原厂发动机 11000，车库轰过油门 → 量程被钉在 11000；
+    /// 之后**换成同缸数的 9000 发动机**，`BuildRpmIdentity`（CarOrdinal|NumCylinders）没变，
+    /// 量程不给重置，于是 9000 每帧都到了程序里、却每帧都被 `raw > _stableMaxRpm` 挡掉。
+    /// 红区分母一直是 11000，实际该是 9000 —— 8250/11000=75%，8250/9000=91.7%，差 16.7 个百分点，
+    /// 自动挡（换挡点）和手动挡（断油公式）**两条路径一起错**。
+    /// </para>
+    /// <para>
+    /// 为什么窗口能同时满足两个互相冲突的要求：
+    /// ① 挡过渡帧低值 —— 游戏在换挡/减速瞬间会吐偏小的 `EngineMaxRpm`（9999.995 → 8999.x），
+    ///   但那是 1~2 帧（几十~一百多毫秒）的事；3 秒窗口里有 30 个样本，最大值不受影响，
+    ///   不会重演 12-02 的「减速时红区变大」；
+    /// ② 能跟着换发动机走 —— 旧高值 3 秒后自然滑出窗口，新值接管。
+    /// </para>
+    /// <para>
+    /// **为什么是 3 秒而不是更长**：`tools/verify` 一个进程里连续跑多个用例，
+    /// 用例之间 `EngineMaxRpm` 会变（8000 / 9500 / 0）。窗口越长，跨用例残留越久，
+    /// 会让「先喂 9500 再喂 8000」的用例拍到 9500 的刻度。3 秒是「挡得住单帧抖动」与
+    /// 「换值后收敛够快」的折中。
+    /// </para>
+    /// </summary>
+    private const int MaxRpmWindowMs = 3000;
+
+    /// <summary>
+    /// 量程采样要的**行驶闸**：速度低于此值不采信 `EngineMaxRpm`。
+    /// <para>
+    /// 车库/改装界面原地轰油门时 `IsRaceOn` 仍可能是 1，转速能拉到表底，
+    /// 但那是「表底读数」不是「这辆车实际跑出来的量程」。
+    /// 3 km/h 足以区分「停着」和「在走」，又不会误伤刚起步（起步时转速本来就低，不进窗口也无所谓）。
+    /// </para>
+    /// </summary>
+    private const double MaxRpmSpeedGateKmh = 3.0;
+
+    /// <summary>量程窗口的采样间隔：每 100ms 记一个样本，8 秒窗口最多 80 个，遍历成本可忽略。</summary>
+    private const int MaxRpmSampleIntervalMs = 100;
+
+    /// <summary>量程变化的日志节流（毫秒），避免窗口滑动时刷屏。</summary>
+    private const int MaxRpmLogIntervalMs = 2000;
+
     private const int SaveIntervalMs = 5000;
 
     // 2026-11-28 移除：升挡样本的「偏离过滤」整套逻辑（ShiftOutlierTolerance /
@@ -296,9 +337,17 @@ public sealed class ShiftPointLearner : IDisposable
             _steerHistory.Dequeue();
         }
 
+        // 行驶闸（2026-12-11 用户要求「原地轰油门什么都不记录」）：
+        // 车没动就完全不学习 —— 不建档案、不记最高档、不记断油、不记升挡、不攒档内峰值。
+        // 理由：原地顶在限速器上的锯齿（falls ≥ 3、车速恒定）与真断油在数据上**无法区分**，
+        // 车库 / 停车又分不出来（`IsRaceOn` 在车库照样是 1，见 telemetry-redline.md），
+        // 唯一能区分的是「车有没有在走」。量程窗口早就有同一道闸（MaxRpmSpeedGateKmh）。
+        bool moving = packet.SpeedKmh >= MaxRpmSpeedGateKmh;
+
         string[] pendingLogs;
         Dictionary<string, ShiftPointProfile>? saveSnapshot = null;
         int logCount;
+        string? maxRpmLog = null;
         lock (_gate)
         {
             if (_disposed)
@@ -335,9 +384,21 @@ public sealed class ShiftPointLearner : IDisposable
             {
                 _activeRpmIdentity = rpmIdentity;
 
-                // 换车 / 换发动机：量程缓存必须重置，否则会把上一辆车的
-                // 「只升不降」最大值套到新车上（新发动机量程更小时红区会算错）。
+                // 换车 / 换发动机：量程窗口必须清空，否则会把上一辆车的量程套到新车上
+                // （换的发动机量程更小时红区会算错）。
+                // 2026-12-10：清窗口而不只是清缓存 —— 窗口里残留的旧高值同样会顶住新量程。
                 _stableMaxRpm = 0;
+                _maxRpmWindow.Clear();
+                _lastMaxRpmSampleTick = long.MinValue;
+                maxRpmLog = null;
+            }
+
+            // 量程窗口要**先**更新，下一行的 BuildKey 才用得上新的量程。
+            // 日志不能在锁内写盘（会占住学习状态锁），交回锁外打印。
+            string? windowLog = UpdateMaxRpmWindow(packet, tickMs);
+            if (windowLog is not null)
+            {
+                maxRpmLog = windowLog;
             }
 
             string key = BuildKey(packet);
@@ -347,18 +408,27 @@ public sealed class ShiftPointLearner : IDisposable
                 _cutWindow.Clear();
             }
 
-            ShiftPointProfile profile = GetOrCreateProfile(key, StableMaxRpm(packet));
-
-            // 最高档位每帧记录（不受 WOT/断油采样条件限制），换挡提示用它判断是否最高档。
-            // 只接受 1~10 的有效前进档：11 是换挡中、0/-1 是空档/倒挡。
-            // 曾漏掉这层判断，导致每辆车 MaxGearSeen 都被记成 11，换挡提示永不亮。
-            if (packet.GearNumber is >= 1 and <= 10 && packet.GearNumber > profile.MaxGearSeen)
+            if (!moving)
             {
-                profile.MaxGearSeen = packet.GearNumber;
+                // 停着：把断油窗口清掉，否则起步后头 1.2 秒会和原地攒的样本混在一起。
+                _cutWindow.Clear();
             }
+            else
+            {
+                ShiftPointProfile profile = GetOrCreateProfile(key, StableMaxRpm(packet));
 
-            ObserveCut(packet, tickMs, profile, ref pendingLogs, ref logCount);
-            ObserveUpshift(packet, profile, ref pendingLogs, ref logCount);
+                // 最高档位每帧记录（不受 WOT/断油采样条件限制），换挡提示用它判断是否最高档。
+                // 只接受 1~10 的有效前进档：11 是换挡中、0/-1 是空档/倒挡。
+                // 曾漏掉这层判断，导致每辆车 MaxGearSeen 都被记成 11，换挡提示永不亮。
+                // 原地拨档把同样不能记（否则车库里拨到 10 档，这辆车就永远不再提示升挡）。
+                if (packet.GearNumber is >= 1 and <= 10 && packet.GearNumber > profile.MaxGearSeen)
+                {
+                    profile.MaxGearSeen = packet.GearNumber;
+                }
+
+                ObserveCut(packet, tickMs, profile, ref pendingLogs, ref logCount);
+                ObserveUpshift(packet, profile, ref pendingLogs, ref logCount);
+            }
 
             if (tickMs - _lastSaveTick > SaveIntervalMs)
             {
@@ -380,6 +450,13 @@ public sealed class ShiftPointLearner : IDisposable
             Task.Run(() => Diagnostics.Write(logMessage));
         }
 
+        // 量程变化同样放到锁外写，日志本身不参与任何判定。
+        if (maxRpmLog is not null)
+        {
+            string rpmLogMessage = maxRpmLog;
+            Task.Run(() => Diagnostics.Write(rpmLogMessage));
+        }
+
         // 只记录有效前进档（1~10）；0/-1（空档/倒挡）和 11（换挡中）都不算。
         int gear = packet.GearNumber;
         if (gear >= 1 && gear <= 10)
@@ -395,6 +472,11 @@ public sealed class ShiftPointLearner : IDisposable
             if (gear != _peakGear)
             {
                 _peakGear = gear;
+                _gearPeakRpm = 0;
+            }
+            else if (!moving)
+            {
+                // 停着不攒峰值：原地轰到 8500 的峰值不能变成起步后第一次升挡的样本。
                 _gearPeakRpm = 0;
             }
             else if (packet.CurrentEngineRpm > _gearPeakRpm && IsPeakSampleEligible(packet))
@@ -482,40 +564,137 @@ public sealed class ShiftPointLearner : IDisposable
     /// </para>
     /// </summary>
     /// <summary>
-    /// 稳定的「最大转速」（量程）取值：**记住最后一次有效值，只升不降**（2026-12-02 修）。
+    /// 稳定的「最大转速」（量程）取值：**纯读缓存**，由 <see cref="UpdateMaxRpmWindow"/> 维护。
     /// <para>
-    /// 游戏会在换挡 / 减速 / 进车库的过渡帧里吐出**偏小**的 `EngineMaxRpm`
-    /// （实测同一辆车平时 9999.995，偶发 8999.x）。原来各处直接读当前帧，
-    /// 于是红区公式的分母跟着变小 → 红区比例变大 → 表现为「减速时红区突然变大」。
+    /// **2026-12-10 改**：原来是「只升不降」的懒更新，副作用是量程被一次偏大的读数钉死后
+    /// 永远降不回来（用户实测：车库轰油门读到 11000，换成同缸数的 9000 发动机后仍是 11000，
+    /// 红区分母错到 8250/11000=75% 而实际应为 91.7%）。
+    /// 现在改为「最近 <see cref="MaxRpmWindowMs"/> 内的最大值」，见 <see cref="UpdateMaxRpmWindow"/>。
     /// </para>
     /// <para>
-    /// 为什么是「只升不降」而不是取中位数：`EngineMaxRpm` 是**车辆的静态规格**，
-    /// 一辆车从进图到退出不会变小。真换车 / 换发动机时 `BuildKey` 会变（键里含量程、
-    /// PI、缸数等），档案自动切换，这个缓存跟着 <see cref="_stableMaxRpm"/> 重置即可。
-    /// </para>
-    /// <para>
-    /// 当前帧无效（≤1，菜单态）时沿用缓存；缓存也没有时用 8000 兜底。
+    /// 缓存还没有值时（刚启动第一帧）用当前帧兜底；当前帧也无效时用 8000。
     /// </para>
     /// </summary>
     private double StableMaxRpm(in ForzaDataPacket packet)
     {
-        double raw = packet.EngineMaxRpm;
-
         lock (_gate)
         {
-            if (raw > 1)
+            if (_stableMaxRpm > 1)
             {
-                // 只升不降：挡住过渡帧的偏小值，换车时由档案切换重置。
-                if (raw > _stableMaxRpm)
-                {
-                    _stableMaxRpm = raw;
-                }
-
                 return _stableMaxRpm;
             }
 
-            return _stableMaxRpm > 1 ? _stableMaxRpm : 8000;
+            // 窗口还没攒到样本（起步 / 刚换车）：用当前帧兜底，但不写缓存、不污染窗口。
+            double raw = packet.EngineMaxRpm;
+            return raw > 1 ? raw : 8000;
         }
+    }
+
+    /// <summary>
+    /// 只维护量程窗口，不学习任何红区/换挡数据。
+    /// <para>
+    /// 给渲染层用：**红区校正关闭时 <see cref="Update"/> 不会被调用**，
+    /// 但表盘刻度和红区分母仍然要跟着换发动机后的新量程走，所以需要这条独立入口。
+    /// </para>
+    /// <para>
+    /// 与 <see cref="Update"/> 内部的调用是**幂等**的：窗口有 100ms 采样间隔，
+    /// 同一 tick 重复进来会被直接挡掉，不会重复入队。
+    /// </para>
+    /// </summary>
+    public void TrackMaxRpm(in ForzaDataPacket packet, long tickMs)
+    {
+        string? log;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            log = UpdateMaxRpmWindow(packet, tickMs);
+        }
+
+        if (log is not null)
+        {
+            string message = log;
+            Task.Run(() => Diagnostics.Write(message));
+        }
+    }
+
+    /// <summary>
+    /// 维护量程窗口：只采信**行驶中**的 `EngineMaxRpm`，取最近 <see cref="MaxRpmWindowMs"/> 的最大值。
+    /// <para>
+    /// 调用点必须在学习状态锁**内**；日志通过返回值交给调用方在锁外打印。
+    /// </para>
+    /// </summary>
+    /// <returns>需要写日志时就返回日志文本，否则 null。</returns>
+    private string? UpdateMaxRpmWindow(in ForzaDataPacket packet, long tickMs)
+    {
+        double raw = packet.EngineMaxRpm;
+
+        // 菜单 / 车库不吐有效量程。
+        if (raw <= 1)
+        {
+            return null;
+        }
+
+        // 行驶闸：停着轰油门（速度 0）读到的是表底读数，不是这辆车实际跑出来的量程。
+        if (packet.SpeedKmh < MaxRpmSpeedGateKmh)
+        {
+            return null;
+        }
+
+        // 采样降频：每 100ms 一个样本就够，60fps 下不必每帧都塞。
+        if (_lastMaxRpmSampleTick != long.MinValue
+            && tickMs - _lastMaxRpmSampleTick < MaxRpmSampleIntervalMs)
+        {
+            return null;
+        }
+
+        _lastMaxRpmSampleTick = tickMs;
+        _maxRpmWindow.Enqueue((tickMs, raw));
+
+        while (_maxRpmWindow.Count > 0 && tickMs - _maxRpmWindow.Peek().Tick > MaxRpmWindowMs)
+        {
+            _maxRpmWindow.Dequeue();
+        }
+
+        double windowMax = 0;
+        foreach ((long _, double value) in _maxRpmWindow)
+        {
+            if (value > windowMax)
+            {
+                windowMax = value;
+            }
+        }
+
+        if (windowMax <= 1)
+        {
+            return null;
+        }
+
+        // 变化超过 1% 才采纳，避免窗口滑动时的浮点抖动反复改写。
+        bool firstValue = _stableMaxRpm <= 1;
+        if (!firstValue && Math.Abs(windowMax - _stableMaxRpm) <= _stableMaxRpm * 0.01)
+        {
+            return null;
+        }
+
+        double previous = _stableMaxRpm;
+        _stableMaxRpm = windowMax;
+
+        // 节流：窗口滑动可能连续变化，2 秒最多打一条。
+        if (!firstValue
+            && _lastMaxRpmLogTick != long.MinValue
+            && tickMs - _lastMaxRpmLogTick < MaxRpmLogIntervalMs)
+        {
+            return null;
+        }
+
+        _lastMaxRpmLogTick = tickMs;
+        return firstValue
+            ? $"[量程] EngineMaxRpm 初始 {windowMax:F0}（近 {MaxRpmWindowMs / 1000} 秒窗口最大值）"
+            : $"[量程] EngineMaxRpm {previous:F0} → {windowMax:F0}（近 {MaxRpmWindowMs / 1000} 秒窗口最大值）";
     }
 
     /// <summary>
@@ -527,6 +706,30 @@ public sealed class ShiftPointLearner : IDisposable
     /// </para>
     /// </summary>
     private double _stableMaxRpm;
+
+    /// <summary>量程窗口：最近 <see cref="MaxRpmWindowMs"/> 内、行驶中见过的 (tick, EngineMaxRpm)。</summary>
+    private readonly Queue<(long Tick, double Rpm)> _maxRpmWindow = new();
+
+    private long _lastMaxRpmSampleTick = long.MinValue;
+    private long _lastMaxRpmLogTick = long.MinValue;
+
+    /// <summary>
+    /// 当前量程（最近窗口内的最大值），供渲染层画刻度/红区用。
+    /// <para>
+    /// **渲染层必须用这一个值**，不要自己再维护一份「只升不降」的缓存 ——
+    /// 两份不一致时，learner 按 9000 算出 91.7% 的红区会被画到 11000 的刻度盘上。
+    /// </para>
+    /// </summary>
+    public double CurrentMaxRpm
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _stableMaxRpm > 1 ? _stableMaxRpm : 8000;
+            }
+        }
+    }
 
     private double ValidMaxWotRpm(in ForzaDataPacket packet)
     {
@@ -642,12 +845,22 @@ public sealed class ShiftPointLearner : IDisposable
         return (max * FallbackRedlineRatio, false);
     }
 
-    /// <summary>清空全部车辆的学习结果（内存 + 磁盘）。</summary>
+    /// <summary>清空全部车辆的学习结果（内存 + 磁盘 + 量程缓存），**不留任何残留**。</summary>
     /// <remarks>
+    /// <para>
     /// 给设置页的「清空自学习数据」用（2026-11-26 用户提出）。
     /// 有些脏值会让某辆车**永久**学不到新断油点 —— 实测 car 1124 的 `MaxWotRpm` 被强行降档
     /// 拖到满表后，与 0.99 饱和过滤正好卡成「窗口最大转速永远差一丝」的死锁，代码里没有出口，
     /// 只能清档重学。与其在代码里猜哪个值脏了，不如把清档能力交给用户。
+    /// </para>
+    /// <para>
+    /// ⚠️ **只清 `_profiles` 不算清空**（2026-12-11 用户要求「完整删除所有、不许有残留」）。
+    /// 量程缓存（`_stableMaxRpm` + 窗口 + 采样节流 tick）和车辆身份都**不进 json**，
+    /// 却直接决定新档案的**键**：清空后第一帧若还沿用旧量程 11000，
+    /// 新档案照样叫 `4120|3|700|11000|2|6`，学到的 8250 一除就是 74.9% —— 用户看到的
+    /// 就是「清了空，红区还是错的」（1.2.4 与 1.2.5 实测同样如此，见 temp/_cmp124 的对照模拟）。
+    /// 档内峰值同样是残留：不清掉的话，清空后第一次升挡会拿清空前的转速当样本入库。
+    /// </para>
     /// </remarks>
     public void ClearAll()
     {
@@ -655,9 +868,26 @@ public sealed class ShiftPointLearner : IDisposable
         {
             _profiles.Clear();
             _activeKey = string.Empty;
+            _activeCarIdentity = null;
+            _activeRpmIdentity = null;
             _cutWindow.Clear();
+
+            // 量程：缓存、窗口、采样节流全部归零，让清空后的第一帧重新从当帧读数起算。
+            _maxRpmWindow.Clear();
+            _stableMaxRpm = 0;
+            _lastMaxRpmSampleTick = long.MinValue;
+            _lastMaxRpmLogTick = long.MinValue;
+
+            // 档内峰值与「上一帧档位」：都属于学习的中间态。
+            // `_peakGear = 0` 让下一帧按当前档位重采；`_lastGear` 归零则保证清空后的下一帧
+            // 不可能被判成「升了一档」（真升挡只会发生在清空之后），不会把清空前的帧值当样本。
+            _peakGear = 0;
+            _gearPeakRpm = 0;
+            _lastGear = int.MinValue;
+
             RequestSaveLocked();
         }
+
         Flush();
     }
 

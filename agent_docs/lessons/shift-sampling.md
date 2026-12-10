@@ -74,6 +74,15 @@
 - 状态：active
 - 最后复核：2026-12-01
 
+## 原地轰油门不产生升挡样本
+
+- 触发：车库 / 停车时拨档，或改 `ObserveUpshift`
+- 错误做法：只在 `ObserveCut` 加速度闸，升挡侧照记
+- 正确做法：与断油共用同一道闸（`SpeedKmh >= MaxRpmSpeedGateKmh`，3 km/h）。不 moving 时 `ObserveUpshift` 整段不跑，并**同时**把 `_gearPeakRpm` 归零 —— 否则原地轰到 8500 的峰值会被起步后第一次升挡当样本取走
+- 验证：模拟 S8（原地 1→4 档）修前出升挡中位 8490（94.33%），修后**无样本**；`tools/selftest` 有对应用例
+- 状态：automated
+- 最后复核：2026-12-11
+
 ## EngineMaxRpm 为 0 时沿用最后一次有效值
 
 - 触发：处理菜单/车库/暂停时的遥测

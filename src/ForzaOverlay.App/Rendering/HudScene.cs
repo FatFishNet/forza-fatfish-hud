@@ -70,15 +70,6 @@ public sealed class HudScene : IDisposable
     private GridArrayScene? _gridArrayScene;
 
     /// <summary>
-    /// 最后一次有效的最大转速。游戏在菜单 / 车库 / 暂停时不发该值（为 0），
-    /// 用它顶住，避免量程与指针在进出菜单时跳变。
-    /// </summary>
-    private float _maxRpm;
-
-    /// <summary>上一次看到的车辆 ID，用于判断换车并重置量程缓存。</summary>
-    private int _lastCarOrdinal = int.MinValue;
-
-    /// <summary>
     /// 无增压车辆检测。自然吸气车同样会填 Boost 字段且数值漂移，
     /// NFS19 增压表归中、GHOST 显示 0.00 都依赖这里的判定结果。
     /// </summary>
@@ -110,12 +101,12 @@ public sealed class HudScene : IDisposable
         new(1f, 0.29f, 0.24f, 1f),
         new(1f, 0.29f, 0.24f, 1f),
     ];
-    private static readonly string[] PerfLabels = ["帧率", "CPU", "内存", "GPU", "显存"];
+    private static readonly string[] PerfLabels = ["帧率", "CPU", "内存", "GPU", "专用显存", "共享显存"];
 
     private readonly HudBrushCache _brushCache = new();
     // 场景自有缓冲区：热路径原地复用，不在 HudScene 实例之间共享可变状态。
     private readonly string[] _classicRowValues = new string[3];
-    private readonly string[] _perfValues = new string[5];
+    private readonly string[] _perfValues = new string[6];
     private HudTextLayoutCache? _textLayoutCache;
     private readonly GearTextFormatter _gearFormatter = new();
     private ShiftTreePanel? _shiftTreePanel;
@@ -1002,9 +993,24 @@ public sealed class HudScene : IDisposable
         values[2] = PerformanceMonitor.MemoryMb.ToString("F0", CultureInfo.InvariantCulture) + "MB";
         values[3] = PerformanceMonitor.GpuPercent.ToString("F1", CultureInfo.InvariantCulture) + "%";
         values[4] = PerformanceMonitor.VramMb.ToString("F0", CultureInfo.InvariantCulture) + "MB";
+        values[5] = PerformanceMonitor.VramSharedMb.ToString("F0", CultureInfo.InvariantCulture) + "MB";
 
+        int barCount = Math.Min(PerfBarColors.Length, PerfLabels.Length);
         for (int i = 0; i < PerfLabels.Length; i++)
         {
+            float y = 28f + i * 18f;
+
+            // 前 4 行有进度条（x=44 起），标签只能占 30px；
+            // 「专用显存 / 共享显存」这两行**没有**进度条，标签可以放宽到 46px。
+            float labelWidth = i < barCount ? 30f : 46f;
+            DrawCachedText(target, PerfLabels[i], _perfLabelFormat, labelBrush, 10f, y, labelWidth, 14f);
+            DrawCachedText(target, values[i], _perfValueFormat, valueBrush, 140f, y, 50f, 14f);
+
+            if (i >= barCount)
+            {
+                continue;
+            }
+
             float ratio = i switch
             {
                 0 => (float)(PerformanceMonitor.Fps / 60.0),
@@ -1012,22 +1018,15 @@ public sealed class HudScene : IDisposable
                 2 => (float)(PerformanceMonitor.MemoryMb / 512.0),
                 _ => (float)(PerformanceMonitor.GpuPercent / 100.0),
             };
-            float y = 28f + i * 18f;
-            DrawCachedText(target, PerfLabels[i], _perfLabelFormat, labelBrush, 10f, y, 30f, 14f);
-            DrawCachedText(target, values[i], _perfValueFormat, valueBrush, 140f, y, 50f, 14f);
+            const float barLeft = 44f;
+            const float barWidth = 90f;
+            target.FillRectangle(new RawRectF(barLeft, y + 4f, barLeft + barWidth, y + 10f), trackBrush);
 
-            if (i < PerfBarColors.Length)
+            float fill = Math.Clamp(ratio, 0f, 1f) * barWidth;
+            if (fill > 0.5f)
             {
-                const float barLeft = 44f;
-                const float barWidth = 90f;
-                target.FillRectangle(new RawRectF(barLeft, y + 4f, barLeft + barWidth, y + 10f), trackBrush);
-
-                float fill = Math.Clamp(ratio, 0f, 1f) * barWidth;
-                if (fill > 0.5f)
-                {
-                    ID2D1SolidColorBrush barBrush = GetBrush(target, PerfBarColors[i]);
-                    target.FillRectangle(new RawRectF(barLeft, y + 4f, barLeft + fill, y + 10f), barBrush);
-                }
+                ID2D1SolidColorBrush barBrush = GetBrush(target, PerfBarColors[i]);
+                target.FillRectangle(new RawRectF(barLeft, y + 4f, barLeft + fill, y + 10f), barBrush);
             }
         }
     }
@@ -1067,23 +1066,10 @@ public sealed class HudScene : IDisposable
                 _hasPacket = true;
             }
 
-            // 游戏在菜单 / 暂停 / 车库时不发有效量程（EngineMaxRpm 为 0），
-            // 若直接回退到兜底 8000，进菜单后盘面量程会突变、指针也会顶格。
-            // 这里只记住最后一次有效值，退出菜单后自动沿用真实量程。
-            //
-            // ⚠️ **只升不降**（2026-12-02）：过渡帧会吐出偏小的非零值（9999.995 → 8999.x），
-            // 直接赋值会让量程在 10000 / 9000 之间来回跳，红区分母跟着变。
-            // 换车时用 CarOrdinal 变化重置 —— 比档案键简单，渲染层不需要 Bundle learning 的键格式。
-            if (frame.Packet.CarOrdinal != _lastCarOrdinal)
-            {
-                _lastCarOrdinal = frame.Packet.CarOrdinal;
-                _maxRpm = 0f;
-            }
-
-            if (frame.Packet.EngineMaxRpm > 1f && frame.Packet.EngineMaxRpm > _maxRpm)
-            {
-                _maxRpm = frame.Packet.EngineMaxRpm;
-            }
+            // 量程统一由 `ShiftPointLearner` 维护（最近 8 秒窗口内的最大值，且只在行驶中采信），
+            // 这里**不再自己维护第二份缓存** —— 两份不一致时，learner 按 9000 算出的 91.7% 红区
+            // 会被画到 11000 的刻度盘上（2026-12-10 用户实测：换同缸数发动机后量程降不下来）。
+            // 量程在 `_shiftLearner.Update` / `TrackMaxRpm` 里更新，见上面的分支。
 
             _boostPresence.Update(frame.Packet, frame.ReceivedTickMs);
 
@@ -1091,6 +1077,12 @@ public sealed class HudScene : IDisposable
             if (AppServices.CurrentSettings?.EnableRedlineCalibration != false)
             {
                 _shiftLearner.Update(frame.Packet, frame.ReceivedTickMs);
+            }
+            else
+            {
+                // 校正关闭时 Update 不跑，但**量程仍然要跟车走**：
+                // 表盘刻度和红区分母都用它，换发动机后不能还停在旧量程上。
+                _shiftLearner.TrackMaxRpm(frame.Packet, frame.ReceivedTickMs);
             }
 
             return true;
@@ -1102,25 +1094,24 @@ public sealed class HudScene : IDisposable
     /// <summary>
     /// 当前使用的最大转速（表盘量程）。所有面板统一走这里，不要各自回退。
     /// <para>
-    /// ⚠️ **只升不降**（2026-12-02 修）。原实现是「当前帧有效就用当前帧、否则用 `_maxRpm`」，
-    /// 于是游戏在换挡 / 减速 / 进车库的过渡帧吐出偏小值时（实测同一辆车平时 9999.995、
-    /// 偶发 8999.x）会被直接采信，量程从 10000 跳到 9000，红区分母也跟着变、表现为红区突然变大。
+    /// **单一数据源**：直接取 <see cref="ShiftPointLearner.CurrentMaxRpm"/>。
+    /// 那是「最近 8 秒、行驶中见过的最大 EngineMaxRpm」，由 learner 维护
+    /// （见 `UpdateMaxRpmWindow` / `TrackMaxRpm`）。
     /// </para>
     /// <para>
-    /// `EngineMaxRpm` 是**车辆静态规格**，一辆车从进图到退出不会变小 —— 变小只可能是脏帧。
-    /// 真正换车时 <see cref="ShiftPointLearner"/> 的档案键会变并重置自己的缓存，
-    /// 这里靠 <see cref="_maxRpm"/> 在检测到档案键变化时清掉（见 <see cref="PumpPacket"/>）。
+    /// **2026-12-10 改**：渲染层原来自己维护一份「只升不降」的 `_maxRpm`，与 learner 那份**互相独立**。
+    /// 结果换同缸数发动机后两边一起降不下来（用户实测 11000 换成 9000），
+    /// 加上两份缓存可能不同步，红区比例和刻度盘会对不上。
+    /// 现在只有 learner 一份，渲染层不再自己攒。
+    /// </para>
+    /// <para>
+    /// 仍然挡住过渡帧的偏小量程（9999.995 → 8999.x）：窗口内还有高值时，最大值不变。
     /// </para>
     /// </summary>
     private float EffectiveMaxRpm()
     {
-        if (_hasPacket && _packet.EngineMaxRpm > 1f && _packet.EngineMaxRpm > _maxRpm)
-        {
-            _maxRpm = _packet.EngineMaxRpm;
-        }
-
-        // 从未见过有效值（刚启动 / 换车瞬间）时用 8000 兜底，避免量程为 0 导致除零。
-        return _maxRpm > 1f ? _maxRpm : 8000f;
+        // 从未见过有效值（刚启动）时 CurrentMaxRpm 本身会兜底 8000，这里不会出现 0。
+        return (float)_shiftLearner.CurrentMaxRpm;
     }
 
     private float PacketRatio()

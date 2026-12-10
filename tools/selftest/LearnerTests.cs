@@ -2,6 +2,8 @@ namespace ForzaOverlay.Tools.Selftest;
 
 using ForzaOverlay.Core.Learning;
 using ForzaOverlay.Core.Telemetry;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 /// <summary>
 /// C1：<see cref="ShiftPointLearner"/> 的自检用例。
@@ -77,6 +79,7 @@ internal static class LearnerTests
         Harness.Case("【闸门】滑移/转向/油门临界内时升挡样本必须采到", ShiftGatesAcceptCleanSamples);
         Harness.Case("【闸门】4 档超出放宽分支，走严格容差", AboveLowGearUsesStrictTolerance);
         Harness.Case("【闸门】升挡中位数只取最近 3 条", ShiftMedianUsesRecentThree);
+        Harness.Case("【闸门】原地轰油门 50 秒内换 5 次量程（11000→6000）：什么都不许记录", StationaryRevvingRecordsNothing);
 
         Console.WriteLine();
         Console.WriteLine($"结果：{Harness.Passed} 通过 / {Harness.Failed} 失败（共 {Harness.Passed + Harness.Failed} 条）");
@@ -1479,6 +1482,148 @@ internal static class LearnerTests
             learner?.Dispose();
             Cleanup(dir);
         }
+    }
+
+    /// <summary>
+    /// **原地轰油门不许记任何东西**（2026-12-11 用户要求「原地什么都不记录」）。
+    /// <para>
+    /// 场景按用户口述写死：**速度恒为 0**（原地 / 车库），50 秒内把 `EngineMaxRpm`
+    /// 改 5 次、从高到低（11000 → 10000 → 9000 → 8000 → 7000 → 6000），
+    /// 每段都在限速器附近来回锯齿。
+    /// </para>
+    /// <para>
+    /// 这条钉四件事，任何一件破了都立刻红：
+    /// ① 断油 / `MaxWotRpm` 不能被原地锯齿骗到（原地锯齿与真断油在数据上无法区分，
+    ///    只能靠「车有没有在走」这一刀）；
+    /// ② `MaxGearSeen`、升挡样本一个都不许记；
+    /// ③ 连档案条目都不许建，落盘 json 必须是空的 `{}`；
+    /// ④ 结尾的控制组：同一辆车开起来必须立刻恢复学习 —— 防的是「闸门写反、把真学习也关死」。
+    /// </para>
+    /// <para>
+    /// ⏱ **这条用例按真实时间跑，约 56 秒**（3300 帧 × 17 ms），是全套里唯一的慢用例。
+    /// 2026-12-11 用户明确表态「我宁愿多等 50 秒，也不愿意看到一个假结果」，所以不再压缩时间轴：
+    /// `tickMs` 传的是 `Stopwatch` 的真实流逝毫秒，帧距 17 ms 也与真机 60 Hz 同密度。
+    /// </para>
+    /// </summary>
+    private static void StationaryRevvingRecordsNothing()
+    {
+        using ShiftPointLearner learner = NewLearner(out string dir);
+        // 用户 2026-12-11 明确要求：这条**按真实时间跑**（约 56 秒），宁可多等也不接受压缩时间轴的「假结果」。
+        // 计时器精度先提到 1 ms，否则 Thread.Sleep(1) 在本机要睡 15.3 ms、Sleep(17) 睡 29.6 ms，
+        // 帧距会变成 33 Hz（每窗帧数从 72 掉到 40），反而失真。
+        using MillisecondTimer timer = new();
+        try
+        {
+            Stopwatch clock = Stopwatch.StartNew();
+            long frame = 0;
+            float[] maxRpms = [11000f, 10000f, 9000f, 8000f, 7000f, 6000f];
+
+            // 6 段 × 500 帧 × 17 ms ≈ 51 s —— 就是用户说的「50 秒内改 5 次量程」。
+            // tick 传的是**真实流逝毫秒**（clock.ElapsedMilliseconds），与线上 `frame.ReceivedTickMs` 同源。
+            foreach (float maxRpm in maxRpms)
+            {
+                for (int i = 0; i < 500; i++)
+                {
+                    frame++;
+                    WaitUntilMs(clock, frame * 17);
+                    float rpm = i % 2 == 0 ? maxRpm * 0.95f : maxRpm * 0.90f;
+                    ForzaDataPacket packet = MakePacket(
+                        maxRpm, gear: 1, rpm, speedKmh: 0f, carOrdinal: 4120);
+                    learner.Update(in packet, clock.ElapsedMilliseconds);
+                }
+            }
+
+            ForzaDataPacket probe = MakePacket(maxRpms[^1], gear: 1, speedKmh: 0f, carOrdinal: 4120);
+
+            Harness.False("原地锯齿不许学出断油", learner.HasLearnedCut(probe));
+            Harness.Equal("MaxWotRpm 必须保持 0", learner.GetMaxWotRpm(probe), 0, 1e-6);
+            Harness.False("原地轰油门不许产生升挡样本", learner.GetShiftPointRpm(probe).HasValue);
+            Harness.Equal("MaxGearSeen 必须保持 0", learner.GetMaxGearSeen(probe), 0);
+            Harness.Equal("红区保持 0.90 兜底", learner.GetRedlineRatio(probe), ShiftPointLearner.AutoRedlineRatio, 1e-9);
+
+            learner.Flush();
+            string path = Path.Combine(dir, "shift-learning.json");
+            Harness.True("落盘文件应当存在", File.Exists(path));
+            string json = File.Exists(path) ? File.ReadAllText(path).Trim() : "(缺失)";
+            Harness.True($"原地 50 秒后磁盘必须是空档案，实际：{json}", json == "{}");
+
+            // 控制组：同一辆车开起来（速度 60），同一个 6000 量程，必须立刻恢复学习。
+            // 同样真实 17 ms 帧距，300 帧 ≈ 5.1 s。
+            for (int i = 0; i < 300; i++)
+            {
+                frame++;
+                WaitUntilMs(clock, frame * 17);
+                int rpm = i % 2 == 0 ? 5700 : 5600;
+                ForzaDataPacket packet = MakePacket(
+                    maxRpm: 6000f, gear: 1, rpm, speedKmh: 60f, carOrdinal: 4120);
+                learner.Update(in packet, clock.ElapsedMilliseconds);
+            }
+
+            ForzaDataPacket movingProbe = MakePacket(maxRpm: 6000f, gear: 1, speedKmh: 60f, carOrdinal: 4120);
+            Harness.True("行驶闸不能把正常行驶也关死", learner.HasLearnedCut(movingProbe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    /// 等到 <see cref="Stopwatch"/> 走到目标毫秒。计时器精度已被
+    /// <see cref="MillisecondTimer"/> 提到 1 ms，最后 2 ms 用自旋补齐。
+    /// </summary>
+    private static void WaitUntilMs(Stopwatch clock, long targetMs)
+    {
+        while (true)
+        {
+            long remaining = targetMs - clock.ElapsedMilliseconds;
+            if (remaining <= 0)
+            {
+                return;
+            }
+
+            if (remaining > 2)
+            {
+                Thread.Sleep(1);
+            }
+            else
+            {
+                Thread.SpinWait(200);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把本测试进程的系统计时器精度提到 1 ms（`timeBeginPeriod(1)`），退出时还原。
+    /// <para>
+    /// 不提升的话本机实测 `Thread.Sleep(1)` = **15.3 ms**、`Sleep(17)` = **29.6 ms**，
+    /// 真实时间用例会被系统调度量化成 33 Hz，帧密度又跟真机（60 Hz）对不上。
+    /// </para>
+    /// </summary>
+    private sealed class MillisecondTimer : IDisposable
+    {
+        private bool _raised;
+
+        public MillisecondTimer()
+        {
+            _raised = TimeBeginPeriod(1) == 0;
+        }
+
+        public void Dispose()
+        {
+            if (_raised)
+            {
+                _ = TimeEndPeriod(1);
+                _raised = false;
+            }
+        }
+
+        [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+        private static extern uint TimeBeginPeriod(uint milliseconds);
+
+        [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+        private static extern uint TimeEndPeriod(uint milliseconds);
     }
 
     // ── 辅助（闸门用例专用）────────────────────────────────────────────────

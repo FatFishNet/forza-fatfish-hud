@@ -88,10 +88,19 @@
 
 - 触发：清档后发现 `MaxWotRpm` 仍然很高，怀疑清得不干净
 - 错误做法：去查清档逻辑
-- 正确做法：`ClearAll()` 是 `_profiles.Clear()`，整个档案连同 `CutValues` / `MaxWotRpm` / `Shifts` 全部消失。「清档后仍然很高」一定是**清档之后重新学脏的**，去查采样闸门
-- 验证：清档后立刻读 `data/shift-learning.json`，该车条目应完全消失
+- 正确做法：`ClearAll()`（`ShiftPointLearner.cs` 约 L865）是**完整清空**，不止 `_profiles` —— 还要清 `_activeKey` / `_activeCarIdentity` / `_activeRpmIdentity` / `_cutWindow` / `_maxRpmWindow` / `_stableMaxRpm` / `_lastMaxRpmSampleTick` / `_lastMaxRpmLogTick` / `_peakGear` / `_gearPeakRpm` / `_lastGear`。**量程必须一起清**：档案键含 `EngineMaxRpm`，只清 profiles 会让键继续钉在旧量程（实测 `4120|3|700|11000|2|6`），新学到的 8250 一除就成 74.91%
+- 验证：清空后 `data/shift-learning.json` 必须是 `{}`；对照模拟 S1/S6 从 **74.91% → 91.56%**。两处都对却仍「很高」，才是清档之后重新学脏的，转去查采样闸门
 - 状态：active
-- 最后复核：2026-12-01
+- 最后复核：2026-12-11
+
+## 车没在走时什么都不许记（原地轰油门不是样本）
+
+- 触发：车库 / 停车状态踩油门顶限速器，或原地拨档；用户报「明明定死过，为什么又复现了」
+- 错误做法：以为能靠 `IsRaceOn` 区分车库与停车 —— **车库也是 1**，分不出来。于是原地轰出来的断油与升挡被当真样本（模拟实测学到断油 8560、升挡中位 8490 / 94.33%）
+- 正确做法：只用速度闸 `bool moving = packet.SpeedKmh >= MaxRpmSpeedGateKmh`（3 km/h）。不 moving 时：不建档案、不记 `MaxGearSeen`、不跑 `ObserveCut` / `ObserveUpshift`、清空 `_cutWindow`、把 `_gearPeakRpm` 归零；**保留**帧状态（`_lastGear` / `_lastThrottle`）与键的只读更新
+- 验证：`tools/selftest` 的 `StationaryRevvingRecordsNothing`（按真实时间喂约 50 秒）断言断油「未学到」、`MaxWotRpm`=0、升挡中位「无」、`MaxGearSeen`=0、落盘 `{}`；把 `MaxRpmSpeedGateKmh` 改成 0 时 4 条断言全红
+- 状态：automated
+- 最后复核：2026-12-11
 
 ## 改调校 ≠ 换车，量程缓存不能被 PI 重置
 

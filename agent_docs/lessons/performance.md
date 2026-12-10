@@ -127,6 +127,33 @@
 - 状态：active
 - 最后复核：2026-12-09
 
+## 进程内存要取专用工作集，Process.WorkingSet64 是缓存快照
+
+- 触发：面板 / 性能日志要显示「内存占用」，或用户拿任务管理器「内存」列对比
+- 错误做法：用 `Process.WorkingSet64`。它有两个问题：① 是**总**工作集（含共享 DLL 与驱动映射），实测同一时刻 HUD **313.7 MB** 而任务管理器「内存」列（专用工作集）只有 **159.7 MB**；② 是 .NET 缓存的进程快照，**不调 `Refresh()` 就永远返回首次读到的值** —— 实测进程分配 150 MB 后读数仍停在 80.2 MB，`Refresh()` 后才到 85.4 MB。面板「很久不刷新」的真因就是这个
+- 正确做法：`GetProcessMemoryInfo`（psapi）+ `PROCESS_MEMORY_COUNTERS_EX2`，`cb=96`，读**偏移 80** 的 `PrivateWorkingSetSize`（`SharedCommitUsage` 在偏移 88）
+- 验证：**458 ns / 0 分配**，逐秒与 PDH `Working Set - Private` 完全一致（63.1/63.1、77.7/77.7）。对照：`PerformanceCounter("Working Set - Private").NextValue()` **217 ms / 323 KB**，每秒 `ReadCategory()` **10 ms / 1.6 MB**，两者都会卡渲染线程；`NtQueryInformationProcess(ProcessVmCounters)` 对本机返回 `0xC0000004`（STATUS_INFO_LENGTH_MISMATCH），结构未文档化，已放弃
+- 状态：active
+- 最后复核：2026-12-11
+
+## 显存拆专用 / 共享两行，且必须共用一次 ReadCategory
+
+- 触发：资源面板显示显存占用
+- 错误做法：只显示 `Local Usage`；或为第二行再单独调一次 `ReadCategory()`
+- 正确做法：`GPU Process Memory` 一次 `ReadCategory()` 同时取 `Local Usage`（专用）与 `Non Local Usage`（共享），分两行显示。两者都是 `NumberOfItems64` **瞬时量**，首轮就有真值（不是速率计数器）
+- 验证：分两次读会让每秒路径的实例枚举开销**翻倍**；`SetGpuReadingsNeeded(false)` 必须把两行一起清零，否则关掉面板后还留着旧读数
+- 状态：active
+- 最后复核：2026-12-11
+
+## 管理员重启后热键失效是旧进程还占着 RegisterHotKey
+
+- 触发：改 `App.RestartAsElevated` / 全局热键注册，或用户报「以管理员身份重启后要手动重选键位」
+- 错误做法：以为新进程的注册逻辑有问题，去查 `RegisterHotKey` 调用点
+- 正确做法：`OnExit` 里 GPU 消息线程 join 超时（日志 `GPU 消息线程退出超时；保留窗口与消息队列`）会让旧进程在 `Shutdown()` 之后**仍活约 2 秒**，这期间它继续占着 F3。所以 `RestartAsElevated` 必须在 `Process.Start` **之前** `GlobalHotkeyService.Clear()`，启动注册失败再走 500ms × 20 次重试兜底
+- 验证：正常启动日志应直接出 `热键注册 F3：成功`；出现 `热键 F3 注册失败，每 500 ms 重试一次` 说明确有别的实例在抢。2026-12-11 04:55 实机日志：低权限实例 `[权限] 正在以管理员身份重启` → 新实例 `04:55:36.614 热键注册 F3：成功`，**首次注册即成功**，重试从未用上
+- 状态：active
+- 最后复核：2026-12-11
+
 ## 全局热键受 UIPI 限制
 
 - 触发：热键在游戏前台时不响应

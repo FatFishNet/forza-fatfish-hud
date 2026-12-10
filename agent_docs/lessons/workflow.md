@@ -17,6 +17,10 @@
 
 ## 分流表
 
+> **红线前置**：不管下表选哪一行，只要动了内容（哪怕只改一个标点），都必须先跑
+> `pwsh -NoProfile -File .\tools\watch-selftest.ps1` —— 它编译 `sln` 并跑整套 `selftest`（约 59~63 秒）。
+> 下表列的是**额外**要跑的工具。
+
 | 改动类型 | 必跑 | 可跳过 |
 |---|---|---|
 | **新增仪表**（从未有过） | `design_extract` → `render.py --shot` + 反向量图 → `layout_solve.py` → 写码 → `snapshot` → **`verify`（含性能对照）** → `selftest` → `judge` → 补基线 | — |
@@ -26,7 +30,7 @@
 | **改配置/枚举/迁移** | `selftest`（配置兼容那组）+ 编译 | 全部图像工具、verify |
 | **改性能日志/诊断** | `verify` 长跑看 `alloc_kb` 列 | `judge`、`snapshot` |
 | **改热键/权限/置顶** | **只编译**，交用户启动 | 一切需要起程序的工具 |
-| **只改文档/注释** | 无 | 全部 |
+| **只改文档/注释** | 无额外工具（上面的 `watch-selftest` 照跑） | 全部 |
 
 > **怎么判断改的是不是共享文件**：`Rendering/` 下以 `XxxScene.cs` 命名的是单个样式专属；
 > `HudScene` / `HudShared` / `ShiftTreePanel` / `GhostPanel` 被所有样式共用。

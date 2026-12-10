@@ -102,8 +102,10 @@ dotnet run --project tools/verify -- --exe src/ForzaOverlay.App/bin/Debug/net8.0
 
 ### 现状基线（2026-12-01 实测，供对照）
 
-现有 8 个模块在 16:9 下 **0 个越界**，21:9 下 **7/8 越界**，32:9 下 **8/8 越界**。
-即全项目都是按 16:9 调的 —— 这符合用户拍板的策略，不是缺陷。
+2026-12-01 实测**当时 8 个模块**：16:9 下 **0 个越界**，21:9 下 **7/8 越界**，32:9 下 **8/8 越界**。
+现在 `HudModuleCatalog.Modules` 共 **16 条**（13 种仪表 + 轮胎与悬挂 + HUD 资源占用 + 换挡提示）；
+16:9 由 `tools/selftest/LayoutBoundsTests` 反射遍历全部 `*Default()` 自动守着（右 / 下边缘 ≤ 1.0），
+21:9 与 32:9 不再重测 —— 全项目按 16:9 调，这符合用户拍板的策略，不是缺陷。
 
 ---
 
@@ -412,11 +414,11 @@ python tools/verify/make_baseline.py temp/verify-all tools/verify/baseline
 
 ```bash
 dotnet run --project tools/selftest
-# 通过：43/43，exit 0；有失败：逐条列出期望与实际，exit 1
+# 通过：53/53，exit 0；有失败：逐条列出期望与实际，exit 1
 ```
 
-跑的是 **不依赖绘制和 GPU 的纯逻辑**。当前有两组：`ShiftPointLearner`（34 条）
-与配置升级兼容（9 条）。
+跑的是 **不依赖绘制和 GPU 的纯逻辑**。当前有三组：`ShiftPointLearner`（38 条）、
+配置升级兼容（13 条）、布局边界（2 条，反射遍历全部 `*Default()` 断言 16:9 下不越界）。
 它**不启动程序、不碰游戏、不碰 `app-work/`**，只要一个临时工作目录。
 
 ### 为什么不用 `dotnet test`
@@ -489,7 +491,7 @@ python tools/judge.py temp/verify-all
 # 只判某个样式
 python tools/judge.py temp/verify-all --style ring
 
-# 基准自检：拿基准跟自己比，应该 104/104 全过
+# 基准自检：拿基准跟自己比，应该 122/122 全过
 python tools/judge.py --self-check
 
 # 换容差档位 / 留一份 JSON

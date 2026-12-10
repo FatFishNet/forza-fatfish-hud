@@ -37,6 +37,7 @@ Forza Fat Fish HUD —— Forza Horizon 4/5/6 实时遥测 HUD 悬浮层，C# / 
 
 ### 交付标准
 
+- **任何内容改动（哪怕只改一个标点）后必须跑 `tools\watch-selftest.ps1`**：它完整编译 + 跑整套 `tools/selftest`，输出结果后自己退出（不留后台进程）；回复里必须写出 `N 通过 / M 失败`，不许只烧编译、不许挑用例。
 - **改 `.cs` 后必须跑 `lsp_diagnostics` 零错误再报告**；LSP 只是快速反馈，语义以 `dotnet build` 为准。它只对属于某个 csproj 的文件生效，`temp\` 等工程外文件永远返回 0 条（假阴性）。
 - **编译后必须报告「已编译：N 警告 M 错误」，0 警告是交付标准。**
 - **新仪表必须四步全过**：snapshot 几何 → **verify 资源与长跑（不能省）** → selftest 逻辑 → judge 外观。详见 `agent_docs/lessons/testing.md`。
@@ -49,18 +50,18 @@ Forza Fat Fish HUD —— Forza Horizon 4/5/6 实时遥测 HUD 悬浮层，C# / 
 
 | 当你在做… | 必读 |
 |---|---|
-| 改 `Rendering/**`、新增仪表、调 Direct2D 绘制 | `agent_docs/lessons/rendering.md`（21 条）+ `docs/HUD模块开发说明.md` |
-| 改 `Learning/**`、断油检测、红区公式 | `agent_docs/lessons/cut-learning.md`（15 条） |
-| 改档内峰值、升挡采样、换挡提示灯组 | `agent_docs/lessons/shift-sampling.md`（9 条） |
+| 改 `Rendering/**`、新增仪表、调 Direct2D 绘制 | `agent_docs/lessons/rendering.md`（27 条）+ `docs/HUD模块开发说明.md` |
+| 改 `Learning/**`、断油检测、红区公式 | `agent_docs/lessons/cut-learning.md`（16 条） |
+| 改档内峰值、升挡采样、换挡提示灯组 | `agent_docs/lessons/shift-sampling.md`（10 条） |
 | **接到任何改动任务、不确定该跑哪些工具** | **`agent_docs/lessons/workflow.md`（分流表，先看这个）** |
 | 改红区/量程/遥测字段读取、写 snapshot 用例 | `agent_docs/lessons/telemetry-redline.md`（9 条）+ `docs/遥测字段覆盖表.md` |
 | 改 `Configuration/**`、加设置项、加枚举值、配置迁移 | `agent_docs/lessons/config.md`（3 条） |
 | 编译、发布、改文件编码、跑命令行 | `agent_docs/lessons/build.md`（10 条） |
-| 写/改 `tools/selftest`、跑 snapshot/verify/judge | `agent_docs/lessons/testing.md`（17 条）+ `tools/README.md` |
-| 改 `Diagnostics/**`、`PerformanceMonitor`、排查卡顿 | `agent_docs/lessons/performance.md`（7 条） |
+| 写/改 `tools/selftest`、跑 snapshot/verify/judge | `agent_docs/lessons/testing.md`（20 条）+ `tools/README.md` |
+| 改 `Diagnostics/**`、`PerformanceMonitor`、排查卡顿 | `agent_docs/lessons/performance.md`（16 条） |
 | 查目录结构、模块清单、字段覆盖 | `docs/项目地图.md`（唯一权威） |
 | **查「已确认要做但还没动工」的功能** | **`docs/待办清单.md`** |
-| **做代码规范修补、查「哪里没按微软官方写法」** | **`docs/代码审查清单.md`**（83 条，B0~B6 分批，每条带锚点） |
+| **做代码规范修补、查「哪里没按微软官方写法」** | **`docs/代码审查清单.md`**（89 条，B0~B6 分批，每条带锚点） |
 | 查 UI 规范 | `docs/UI统一标准.md` |
 | 查东京霓虹的实现细节与校准数据 | `docs/东京霓虹规格.md` |
 | 整理本项目文档 / 判断该写哪个文件 | `docs/项目文档与 Agent 指令整理规范.md` |

@@ -34,6 +34,23 @@ public partial class App : Application
     private OverspeedSoundPlayer? _overspeedSound;
     private Mutex? _instanceMutex;
 
+    /// <summary>
+    /// 热键注册被占用时的重试计时器（2026-12-11 新增）。
+    /// <para>
+    /// 起因：以管理员身份重启时，**旧进程还没真正退出**（`OnExit` 里 GPU 消息线程
+    /// 退出超时，实测要多活约 2 秒），新进程 1 秒内就起来注册同一个 F3 →
+    /// `HotkeyAlreadyRegisteredException` → 打印「热键注册 F3：失败」，之后**再没人重试**，
+    /// 用户只能去设置页手动重选一次键位才能用。
+    /// </para>
+    /// </summary>
+    private DispatcherTimer? _hotkeyRetryTimer;
+
+    private int _hotkeyRetryAttempts;
+    private string _pendingHotkey = string.Empty;
+
+    private const int HotkeyRetryIntervalMs = 500;
+    private const int HotkeyRetryMaxAttempts = 20;
+
     private const int SwRestore = 9;
     private const int GwlStyle = -16;
     private const long WsOverlappedWindow = 0x00CF0000;
@@ -131,6 +148,11 @@ public partial class App : Application
         app._instanceMutex?.Dispose();
         app._instanceMutex = null;
 
+        // **先交还热键再拉起新进程**（2026-12-11 修）：否则新实例注册 F3 时旧进程
+        // 可能还活着 —— 实测 `OnExit` 里 GPU 消息线程退出超时，旧进程会比 `Shutdown()`
+        // 多活约 2 秒，而新进程 1 秒内就开始注册，必然撞上「已被占用」。
+        GlobalHotkeyService.Clear();
+
         try
         {
             ProcessStartInfo startInfo = new(path)
@@ -155,6 +177,63 @@ public partial class App : Application
 
         app.Shutdown();
     }
+    /// <summary>
+    /// 热键注册失败后按 500 ms 间隔重试，最多 10 秒；用户中途改了键位就停手
+    /// （那条路径由设置页自己 <c>TryApply</c> 过了）。
+    /// </summary>
+    private void StartHotkeyRetry(string hotkeyText)
+    {
+        StopHotkeyRetry();
+        _pendingHotkey = hotkeyText;
+        _hotkeyRetryAttempts = 0;
+
+        _hotkeyRetryTimer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(HotkeyRetryIntervalMs),
+        };
+        _hotkeyRetryTimer.Tick += OnHotkeyRetryTick;
+        _hotkeyRetryTimer.Start();
+        Diagnostics.Write($"热键 {hotkeyText} 注册失败，每 {HotkeyRetryIntervalMs} ms 重试一次");
+    }
+
+    private void OnHotkeyRetryTick(object? sender, EventArgs e)
+    {
+        // 用户在设置页换了键位：以那条路径为准，停止重试旧键。
+        string current = AppServices.CurrentSettings?.HotkeyText ?? _pendingHotkey;
+        if (!string.Equals(current, _pendingHotkey, StringComparison.Ordinal))
+        {
+            StopHotkeyRetry();
+            return;
+        }
+
+        _hotkeyRetryAttempts++;
+        if (GlobalHotkeyService.TryApply(_pendingHotkey))
+        {
+            Diagnostics.Write($"热键 {_pendingHotkey} 重试成功（第 {_hotkeyRetryAttempts} 次）");
+            StopHotkeyRetry();
+            return;
+        }
+
+        if (_hotkeyRetryAttempts >= HotkeyRetryMaxAttempts)
+        {
+            Diagnostics.Write(
+                $"热键 {_pendingHotkey} 重试 {_hotkeyRetryAttempts} 次仍失败，可能被其他程序占用");
+            StopHotkeyRetry();
+        }
+    }
+
+    private void StopHotkeyRetry()
+    {
+        if (_hotkeyRetryTimer is null)
+        {
+            return;
+        }
+
+        _hotkeyRetryTimer.Stop();
+        _hotkeyRetryTimer.Tick -= OnHotkeyRetryTick;
+        _hotkeyRetryTimer = null;
+    }
+
     private static void ActivateExistingWindow()
     {
         using Process current = Process.GetCurrentProcess();
@@ -273,6 +352,12 @@ public partial class App : Application
 
         bool hotkeyApplied = GlobalHotkeyService.TryApply(settings.HotkeyText);
         Diagnostics.Write($"热键注册 {settings.HotkeyText}：{(hotkeyApplied ? "成功" : "失败")}");
+        if (!hotkeyApplied)
+        {
+            // 失败多半是「上一个实例还没退干净」或别的程序临时占着：后台重试一段时间，
+            // 别让用户非得去设置页手动重选一次键位。
+            StartHotkeyRetry(settings.HotkeyText);
+        }
 
         Diagnostics.Write("[启动] 设置窗口已显示，启动完成");
     }
@@ -307,6 +392,7 @@ public partial class App : Application
             _gameProcessMonitor.Dispose();
         }
         GlobalHotkeyService.ToggleHudRequested -= OnToggleHudRequested;
+        StopHotkeyRetry();
         GlobalHotkeyService.Clear();
         AppServices.ClearShiftLearningAction = null;
         OverspeedSoundPlayer.Shared = null;

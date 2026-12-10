@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using ForzaOverlay.Core.Logging;
 
 namespace ForzaOverlay.App.Services;
@@ -23,6 +24,7 @@ public static class PerformanceMonitor
     private static double _memoryMb;
     private static double _gpuPercent;
     private static double _vramMb;
+    private static double _vramSharedMb;
     private static double _systemGpuPercent;
 
     public static double Fps
@@ -49,10 +51,18 @@ public static class PerformanceMonitor
         private set => Volatile.Write(ref _gpuPercent, value);
     }
 
+    /// <summary>本进程**专用**显存（`GPU Process Memory` / `Local Usage`），单位 MB，与任务管理器「专用 GPU 内存」同源。</summary>
     public static double VramMb
     {
         get => Volatile.Read(ref _vramMb);
         private set => Volatile.Write(ref _vramMb, value);
+    }
+
+    /// <summary>本进程**共享**显存（`GPU Process Memory` / `Non Local Usage`），单位 MB，与任务管理器「共享 GPU 内存」同源。</summary>
+    public static double VramSharedMb
+    {
+        get => Volatile.Read(ref _vramSharedMb);
+        private set => Volatile.Write(ref _vramSharedMb, value);
     }
 
     /// <summary>整机 GPU 引擎利用率合计（含游戏），用来判断是否已经 GPU 饱和。</summary>
@@ -87,9 +97,11 @@ public static class PerformanceMonitor
         {
             _gpuPrevious = null;
             _vramPrevious = null;
+            _vramSharedPrevious = null;
             _systemGpuPrevious = null;
             GpuPercent = 0;
             VramMb = 0;
+            VramSharedMb = 0;
             SystemGpuPercent = 0;
         }
     }
@@ -110,7 +122,13 @@ public static class PerformanceMonitor
 
         Fps = _framesInWindow * 1000.0 / elapsedMs;
         CpuPercent = elapsedMs > 0 ? cpuMs / elapsedMs * 100.0 / Environment.ProcessorCount : 0;
-        MemoryMb = Self.WorkingSet64 / 1024.0 / 1024.0;
+        // ⚠️ **不能用 `Self.WorkingSet64`**（2026-12-11 实测）：
+        //   ① 它是**总**工作集，含共享 DLL / D3D 驱动映射，比任务管理器「内存」列（专用工作集）大近一倍
+        //      （实测 HUD 313.7 MB vs 159.7 MB）；
+        //   ② 它是 .NET 缓存的 ProcessInfo 快照，**不调 Refresh() 就永远是新值不变** ——
+        //      实测进程分配 150 MB 后读数仍停在 80.2 MB，调 Refresh 才跳到 85.4 MB。
+        //      这正是用户看到的「内存很久不刷新」。
+        MemoryMb = ReadPrivateWorkingSetMb();
 
         // GPU / 显存读数只在真的有人看时才刷新（省掉 99% 的枚举开销）。
         if (_gpuReadingsNeeded)
@@ -130,6 +148,65 @@ public static class PerformanceMonitor
         _windowStartCpu = cpuNow;
     }
 
+    /// <summary>
+    /// 本进程的**专用工作集**（任务管理器「内存」列），单位 MB。
+    /// <para>
+    /// 走 `GetProcessMemoryInfo` 的 `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（偏移 80）。
+    /// 2026-12-11 实测：本机 458 ns/次、**0 分配**，逐秒与 PDH `Working Set - Private`、
+    /// 任务管理器「内存」完全一致（63.1/63.1、77.7/77.7…）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 不要换成 `PerformanceCounter("Process","Working Set - Private")`：实测单次
+    /// <b>217 ms / 323 KB</b>；每秒 <c>ReadCategory()</c> 也要 <b>10 ms / 1.6 MB</b>。
+    /// 两条都会卡住渲染线程（本方法在渲染线程每秒调一次）。
+    /// </para>
+    /// </summary>
+    private static double ReadPrivateWorkingSetMb()
+    {
+        try
+        {
+            if (!_selfHandleReady)
+            {
+                _selfHandle = Self.Handle;
+                _selfHandleReady = true;
+            }
+
+            IntPtr counters = Marshal.AllocHGlobal(MemoryCountersBufferSize);
+            try
+            {
+                if (!GetProcessMemoryInfo(_selfHandle, counters, ProcessMemoryCountersEx2Size))
+                {
+                    return 0;
+                }
+
+                return Marshal.ReadIntPtr(counters, PrivateWorkingSetSizeOffset) / 1024.0 / 1024.0;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(counters);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException
+            or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>`PROCESS_MEMORY_COUNTERS_EX2.cb` 传 96 时，系统按 EX2 布局填写（实测返回 cb=96）。</summary>
+    private const int ProcessMemoryCountersEx2Size = 96;
+
+    private const int MemoryCountersBufferSize = 128;
+
+    /// <summary>`PrivateWorkingSetSize` 在 EX2 里的字节偏移（cb/PageFaultCount 共 8 字节 + 9 个 SIZE_T）。</summary>
+    private const int PrivateWorkingSetSizeOffset = 80;
+
+    private static IntPtr _selfHandle;
+    private static bool _selfHandleReady;
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool GetProcessMemoryInfo(IntPtr process, IntPtr counters, int size);
+
     private static void RefreshGpu()
     {
         GpuPercent = ReadOwnSnapshotSum("GPU Engine", "Utilization Percentage", ref _gpuPrevious);
@@ -137,8 +214,40 @@ public static class PerformanceMonitor
 
     private static void RefreshVram()
     {
-        double bytes = ReadOwnSnapshotSum("GPU Process Memory", "Local Usage", ref _vramPrevious);
-        VramMb = bytes / 1024.0 / 1024.0;
+        const string categoryName = "GPU Process Memory";
+        try
+        {
+            if (!PerformanceCounterCategory.Exists(categoryName))
+            {
+                _vramPrevious = null;
+                _vramSharedPrevious = null;
+                VramMb = 0;
+                VramSharedMb = 0;
+                return;
+            }
+
+            // 一次 `ReadCategory()` 同时拿两列：专用（Local Usage）与共享（Non Local Usage）。
+            // 分两次读会让这条每秒路径的枚举开销直接翻倍。
+            InstanceDataCollectionCollection data = new PerformanceCounterCategory(categoryName).ReadCategory();
+            Dictionary<string, CounterSample> local = SnapshotOf(data, "Local Usage");
+            Dictionary<string, CounterSample> shared = SnapshotOf(data, "Non Local Usage");
+
+            Dictionary<string, CounterSample>? localBefore = _vramPrevious;
+            Dictionary<string, CounterSample>? sharedBefore = _vramSharedPrevious;
+            _vramPrevious = local;
+            _vramSharedPrevious = shared;
+
+            VramMb = SumOwnInstances(localBefore, local) / 1024.0 / 1024.0;
+            VramSharedMb = SumOwnInstances(sharedBefore, shared) / 1024.0 / 1024.0;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception or InvalidCastException or FormatException or OverflowException)
+        {
+            _vramPrevious = null;
+            _vramSharedPrevious = null;
+            VramMb = 0;
+            VramSharedMb = 0;
+        }
     }
 
     /// <summary>
@@ -187,8 +296,11 @@ public static class PerformanceMonitor
     /// <summary>上一次的 `gpu` 列（本进程 GPU 引擎）快照。</summary>
     private static Dictionary<string, CounterSample>? _gpuPrevious;
 
-    /// <summary>上一次的 `vram_mb` 列（本进程显存）快照。</summary>
+    /// <summary>上一次的 `vram_mb` 列（本进程专用显存）快照。</summary>
     private static Dictionary<string, CounterSample>? _vramPrevious;
+
+    /// <summary>上一次的 `vram_shared_mb` 列（本进程共享显存）快照。</summary>
+    private static Dictionary<string, CounterSample>? _vramSharedPrevious;
 
     /// <summary>
     /// 只对本进程实例求和：按 <c>pid_&lt;当前进程ID&gt;_</c> 前缀过滤。
@@ -380,10 +492,24 @@ public static class PerformanceMonitor
         string categoryName,
         string counterName)
     {
-        Dictionary<string, CounterSample> snapshot = new(StringComparer.Ordinal);
-
         InstanceDataCollectionCollection data =
             new PerformanceCounterCategory(categoryName).ReadCategory();
+
+        return SnapshotOf(data, counterName);
+    }
+
+    /// <summary>
+    /// 从**已经读出来的** category 快照里取某一个计数器的「实例名 → 样本」。
+    /// <para>
+    /// 单独抽出来是为了让显存那两列（专用 / 共享）共用**同一次** <c>ReadCategory()</c>：
+    /// 分两次读会把每秒路径的枚举开销翻倍。
+    /// </para>
+    /// </summary>
+    private static Dictionary<string, CounterSample> SnapshotOf(
+        InstanceDataCollectionCollection data,
+        string counterName)
+    {
+        Dictionary<string, CounterSample> snapshot = new(StringComparer.Ordinal);
 
         // 索引器大小写不敏感；键不存在时返回 null 而不是抛异常。
         InstanceDataCollection? collection = data?[counterName];
