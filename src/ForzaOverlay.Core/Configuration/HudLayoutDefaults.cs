@@ -11,6 +11,10 @@ public static class HudLayoutDefaults
     public const double PerfWidth = 200;
     public const double PerfHeight = 140;
 
+    /// <summary>按键可视化基准：原型 <c>temp/按键可视化-霓虹.html</c> 的 SVG viewBox 740×254。</summary>
+    public const double KeyVizWidth = 740;
+    public const double KeyVizHeight = 254;
+
     public const double FestivalWidth = 420;
     public const double FestivalHeight = 238;
 
@@ -30,11 +34,6 @@ public static class HudLayoutDefaults
     // 同样是为了让布局编辑器的框紧贴图形。
     public const double AltezzaWidth = 1054;
     public const double AltezzaHeight = 722;
-
-    // ES 单表转速盘：圆形，原型画布 1000×1000，按用户要求对外基准直接取 500×500
-    // （内部坐标 = 原型坐标 × 0.5，不再另算包围盒）。
-    public const double EsWidth = 500;
-    public const double EsHeight = 500;
 
     // 极简弧环：单表圆形，原型画布 380×380 但图形包围盒只有 302×320，
     // 四边各留 5px 安全边距后基准取 312×330（内部坐标仍是原型原值，靠 ContentShift 平移）。
@@ -130,6 +129,23 @@ public static class HudLayoutDefaults
         return new HudModuleLayout { X = 0.8474, Y = 0.3921, WidthRatio = 0.1437 };
     }
 
+    /// <summary>
+    /// 按键可视化默认位置：**16:9 底部居中**，宽比 0.30（1920 宽下约 576px）。
+    /// <para>
+    /// X 由「居中」直接推出：<c>X = (1 − WR) / 2</c> = 0.35。
+    /// </para>
+    /// <para>
+    /// ⚠️ **Y 必须按公式倒推**（Y 只定位顶边，模块高度随宽度缩放）：
+    /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
+    /// = Y + 0.30 × 1.778 × (254/740) = Y + 0.1831（16:9）
+    /// 取 Y = **0.787** → 下边缘 0.970，与其它底部模块同档。
+    /// </para>
+    /// </summary>
+    public static HudModuleLayout KeyVizDefault()
+    {
+        return new HudModuleLayout { X = 0.35, Y = 0.787, WidthRatio = 0.30 };
+    }
+
     public static HudModuleLayout ShiftHintRgb3Default()
     {
         return new HudModuleLayout { X = 0.4326, Y = 0.1736, WidthRatio = 0.1237 };
@@ -147,15 +163,7 @@ public static class HudLayoutDefaults
         return new HudModuleLayout { X = 0.42, Y = 0.55, WidthRatio = 0.34 };
     }
 
-    // 单表正方形，比咬地鲨小得多；0.26 在 1920 宽下约 499px。
-    // 放右下角，和 GHOST（右下偏中）错开，避免两套样式同时开时压在一起。
-    public static HudModuleLayout EsDefault()
-    {
-        return new HudModuleLayout { X = 0.695, Y = 0.50, WidthRatio = 0.26 };
-    }
-
-    // 单表圆形但比 ES 矮（312×330）。0.24 在 1920 宽下约 461px；
-    // 放在 ES 位置略上方，避免与 ES / GHOST 重合。
+    // 单表圆形（312×330）。0.24 在 1920 宽下约 461px；放右下区域，与 GHOST 错开。
     public static HudModuleLayout RingDefault()
     {
         return new HudModuleLayout { X = 0.715, Y = 0.42, WidthRatio = 0.24 };
@@ -177,8 +185,8 @@ public static class HudLayoutDefaults
     /// <summary>
     /// 东京霓虹基准 302×302（正方形），参数由 <c>tools/layout_solve.py</c> 反推。
     /// <para>
-    /// X / WidthRatio 取 0.715 / 0.26 —— 与同样方形的 **ES**（500×500，0.695 / 0.26）对齐，
-    /// 1920 宽下约 499px。**不要凭空填**：实测我曾按长条表的经验填 0.62，
+    /// X / WidthRatio 取 0.715 / 0.26 —— 1920 宽下约 499px。
+    /// **不要凭空填**：实测我曾按长条表的经验填 0.62，
     /// 下边缘直接到 1.682，表盘一半在屏幕外。
     /// </para>
     /// <para>
@@ -186,7 +194,7 @@ public static class HudLayoutDefaults
     /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
     /// = Y + 0.26 × 1.778 × (302/302) = Y + 0.462（16:9）
     /// 要下边缘 ≤ 1.0 → Y ≤ 0.538。这里取 **0.50**，下边缘 0.962，
-    /// 与 ES(0.962) / 漂移锁链(0.969) / NFS19(0.974) 同档。
+    /// 与漂移锁链(0.969) / NFS19(0.974) 同档。
     /// </para>
     /// <para>
     /// 本项目**只按 16:9 适配**（2026-12-01 用户拍板，2026-12-02 再次确认）；
@@ -248,7 +256,7 @@ public static class HudLayoutDefaults
     /// 下边缘 = Y + WR × (视口宽/视口高) × 基准高/基准宽
     /// = Y + 0.26 × 1.778 × (295/330) = Y + 0.4130（16:9）
     /// 要下边缘 ≤ 1.0 → Y ≤ 0.5870。这里取 **0.55**，下边缘 0.9630，
-    /// 与东京霓虹(0.962) / ES(0.962) / 峠道 JDM(0.968) 同档。
+    /// 与东京霓虹(0.962) / 峠道 JDM(0.968) 同档。
     /// </para>
     /// </summary>
     public static HudModuleLayout TimeAttackDefault()

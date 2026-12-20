@@ -19,7 +19,7 @@ namespace ForzaOverlay.App.Rendering;
 /// 内部坐标仍是原型原值，靠 <see cref="ShiftX"/> / <see cref="ShiftY"/> 平移吸收。
 /// </para>
 /// <para>
-/// 角度制跟咬地鲨 / ES / 极简弧环 / 漂移锁链同系：0° = 正右、y 轴向下，
+    /// 角度制跟咬地鲨 / 极简弧环 / 漂移锁链同系：0° = 正右、y 轴向下，
 /// <see cref="PointOn"/> 用 cos/sin。不要和仿NFS19 / SHIFT TREE 的「0° 正上」混用。
 /// </para>
 /// <para>

@@ -7,7 +7,7 @@ using ForzaOverlay.Core.Telemetry;
 namespace ForzaOverlay.Core.Learning;
 
 /// <summary>
-/// 从遥测学习换挡相关数据：断油转速（WOT 锯齿平台）与直线升挡点。
+/// 从遥测学习换挡相关数据：断油转速（WOT 锯齿平台 + 手动挡升挡触碰）与直线升挡点。
 /// 只依赖遥测，不读取游戏文件；学习结果按车/调校指纹缓存到 data/shift-learning.json。
 /// </summary>
 public sealed class ShiftPointLearner : IDisposable
@@ -67,27 +67,33 @@ public sealed class ShiftPointLearner : IDisposable
     private const double CutOutlierTolerance = 0.02;
     private const double CutCandidateTolerance = 0.02;
 
-    /// <summary>
-    /// 断油平台期车速允许的上升量（km/h）。
-    /// 断油只切断推力、不断惯性，低档短齿比的车一个断油周期内车速仍会明显上升：
-    /// 1 档约 +2.6 km/h、2 档约 +1.7 km/h（按 1.2s 窗口估算），用 1.5 会把样本全丢掉。
-    /// </summary>
-    private const double CutSpeedRiseTolerance = 1.5;
+    /// <summary>断油证据格式版本：0 = 旧数据，来源不可验证；1 = 按独立工况窗口记录。</summary>
+    private const int CutEvidenceVersionCurrent = 1;
+
+    /// <summary>独立工况窗口的断油点最多保留最近这么多条（与升挡样本同一口径）。</summary>
+    private const int MaxIndependentCutSamples = 3;
+
+    /// <summary>至少要有这么多个独立工况窗口，断油才算「可信」。</summary>
+    private const int MinIndependentCutSamplesTrusted = 2;
 
     /// <summary>
-    /// 低档（≤3）放宽后的车速容差。低档齿比短、惯性涨速最明显，给 5 km/h 的余量；
-    /// 高档 WOT 涨速本来就小，仍用严格值，避免高转巡航被误判成断油。
-    /// </summary>
-    private const double CutSpeedRiseToleranceLowGear = 5.0;
-
-    /// <summary>低于等于该档位时使用放宽的车速容差。</summary>
-    private const int CutLowGearThreshold = 3;
-
-    /// <summary>
-    /// 断油平台期车速允许的**下降**量（km/h）。超过就判定为降档制动 / 拖档，不是断油。
+    /// 断油回落期间车速允许的**下降**量（km/h）。超过就判定为降档制动 / 拖档，不是断油。
     /// 断油是「推力中断但车还在走」，车速只会涨或持平；降档刹车时车速必然在掉。
     /// </summary>
     private const double CutSpeedDropTolerance = 2.0;
+
+    /// <summary>
+    /// 断油回落期间车速允许的**上升**量（km/h，相对峰值那一帧，高档容差）。
+    /// 断油只切断推力、不断惯性，回落期间车速仍会小幅上涨；高档 WOT 涨速本来就小，
+    /// 超过该值更像高转巡航 / 仍在加速，不是断油。低档放宽见 <see cref="CutSpeedRiseToleranceLowGear"/>。
+    /// </summary>
+    private const double CutSpeedRiseTolerance = 1.5;
+
+    /// <summary>低档放宽后的车速上升容差：低档齿比短、惯性涨速最明显，给 5 km/h 的余量。</summary>
+    private const double CutSpeedRiseToleranceLowGear = 5.0;
+
+    /// <summary>低于等于该档位时使用放宽的车速上升容差。</summary>
+    private const int CutLowGearThreshold = 3;
 
     /// <summary>
     /// 转速达到最大转速的这个比例时，视为**饱和值**，不参与断油学习。
@@ -108,11 +114,17 @@ public sealed class ShiftPointLearner : IDisposable
     private const double SteerHoldThreshold = 0.30;
     private const int SteerHoldLimitMs = 500;
     private const int CutRelearnDeviationCount = 5;
-    private const double CutPlatformDriftRpm = 40.0;
-    private const int CutWindowMs = 1200;
-    private const int CutMinSamples = 20;
-    private const int CutMinRises = 2;
-    private const int CutMinFalls = 3;
+
+    // ── 断油回落签名状态机（2026-12-18 重构：删掉 20 帧窗口与 V 形触碰链）────────────────
+    // 旧窗口路径要求「1200ms 内 ≥20 帧 + falls≥3 + 平台漂移 ≤40 + 两次独立命中」，
+    // 正常手动挡「碰到限速器抖一两下就换挡」永远凑不满 —— 实测 2663 要弹 21~47 秒才确认。
+    // 现在只看回落：本档资格帧峰值后，回落 ≥1 个幅度（45/100）即触发；随后
+    // 「回升 ≥1 幅度 / 换挡帧 / 触发后 500ms 超时」任一发生即定稿，写入 峰值 − 40。
+    // 防误判：回落深度 >3×幅度 或 车速骤降 >2 km/h / 相对峰值帧上涨超限（低档 >5 / 其余 >1.5）整段作废
+    //（自动挡掉转 350~630、提前升挡掉转上千转都远超 3×幅度；打滑/饱和/弯中闸照旧）。
+    private const double CutFallDepthMaxFactor = 3.0;
+    private const int CutFallTimeoutMs = 500;
+
     /// <summary>
     /// 1 档断油采样的**额外**滑移限制（比全档位阈值更严）。
     /// <para>
@@ -126,7 +138,7 @@ public sealed class ShiftPointLearner : IDisposable
     private const double CutSlipGearOne = 1.2;
 
     private const double ShiftSamplingThrottle = 0.80;
-    private const double ShiftSamplingSteer = 0.35;
+    private const double ShiftSamplingSteer = 0.4;
     private const double ShiftSamplingSlip = 1.5;
     private const int MaxCutSamples = 10;
 
@@ -235,6 +247,19 @@ public sealed class ShiftPointLearner : IDisposable
         public int ShiftDeviationCount { get; set; }
 
         public List<GearShiftSample> Shifts { get; set; } = [];
+
+        /// <summary>
+        /// 断油证据格式版本：0 = 旧数据（没有独立工况记录，来源不可验证）；
+        /// 1 = 按独立工况窗口记录（见 <see cref="IndependentCutValues"/>）。
+        /// </summary>
+        public int CutEvidenceVersion { get; set; }
+
+        /// <summary>
+        /// 最近最多 3 个**独立工况窗口**确认的断油点。
+        /// 同一段持续全油门里反复确认只算一条 —— 这是可信度仲裁的依据，
+        /// 不能拿 <see cref="CutValues"/> 的条数冒充独立确认次数。
+        /// </summary>
+        public List<double> IndependentCutValues { get; set; } = [];
     }
 
     private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
@@ -242,7 +267,6 @@ public sealed class ShiftPointLearner : IDisposable
     private readonly string _storagePath;
     private readonly object _gate = new();
     private readonly Dictionary<string, ShiftPointProfile> _profiles = new(StringComparer.Ordinal);
-    private readonly Queue<(double Rpm, double SpeedKmh, long Tick)> _cutWindow = new();
 
     private readonly object _saveGate = new();
     private Task _saveTask = Task.CompletedTask;
@@ -262,6 +286,12 @@ public sealed class ShiftPointLearner : IDisposable
     private double _lastSlip;
 
     /// <summary>
+    /// 当前连续全油门工况是否已经往 <see cref="ShiftPointProfile.IndependentCutValues"/> 记过一条证据。
+    /// 同一段持续全油门里反复命中只算一个独立窗口；工况断开后才允许记下一条。
+    /// </summary>
+    private bool _cutRunRecorded;
+
+    /// <summary>
     /// **当前档位内见过的最高转速**，升挡时作为样本取走（而不是 `_lastRpm`）。
     /// <para>
     /// 为什么不能用 `_lastRpm`（2026-11-30 定）：那是「进入换挡前最后一帧」的转速。
@@ -278,6 +308,48 @@ public sealed class ShiftPointLearner : IDisposable
     private int _peakGear;
 
     private double _gearPeakRpm;
+
+    // ── 断油回落签名状态（learner 级中间态，随档位走；重置点：档位变化 / 静止 / 非资格帧 /
+    //    换车换键 / ClearAll / 离开比赛状态。漏掉任何一处都会让旧工况的证据跨场景出账）──
+    private int _cutGear = int.MinValue;
+
+    /// <summary>本档资格帧（全油门 + 滑移过闸）见过的最高转速，回落的起始基准。</summary>
+    private double _cutPeakRpm;
+
+    /// <summary>峰值那一帧的车速：回落期间车速骤降超过 <see cref="CutSpeedDropTolerance"/> 即作废。</summary>
+    private double _cutPeakSpeedKmh;
+
+    /// <summary>已触发回落（转速从峰值回落 ≥1 个幅度），等回升 / 换挡帧 / 超时定稿。</summary>
+    private bool _cutFalling;
+
+    private double _cutTroughRpm;
+
+    /// <summary>触发回落那一帧的 tick（<see cref="CutFallTimeoutMs"/> 超时用）。</summary>
+    private long _cutFallTickMs;
+
+    /// <summary>
+    /// 降档保护：降档当帧起、到下一次升挡前，整段不采信
+    /// （不更新 <see cref="ShiftPointProfile.MaxWotRpm"/>、不产断油证据、不记档内峰值）。
+    /// 挡的是强行降档把转速拖到限速器的高转段（旧实现只挡降档当帧，后续爬升帧仍会污染 MaxWotRpm）。
+    /// </summary>
+    private bool _downshiftHold;
+
+    /// <summary>
+    /// 本帧是否刚结束降档保护（<see cref="_downshiftHold"/> 在升挡帧被清掉的那一帧置位）。
+    /// <para>
+    /// 为什么需要：保护期间档内峰值 <see cref="_gearPeakRpm"/> 被冻结为 0，
+    /// 结束保护的那次升挡帧上 <see cref="ObserveUpshift"/> 会退回 <c>_lastRpm</c>
+    ///（保护期最后一帧、可能被降档拖高的转速）照样 <c>AddShiftSample</c> 入库 ——
+    /// 3085 的「5档:8000」脏样本正是这条路。该帧必须整帧跳过采样。
+    /// </para>
+    /// <para>
+    /// 置位：ObserveCut 档位变化分支清 <see cref="_downshiftHold"/> 之前；
+    /// 消费并清除：ObserveUpshift 入口先取值再立即归零。两个方法每帧成对调用
+    ///（见 <see cref="Update"/>），标记必然当帧消费 —— ObserveUpshift 后续无论哪条
+    /// 路径提前 return（档位无效 / 非升挡 / 样本不干净），都不会跨帧残留。
+    /// </para>
+    /// </summary>
+    private bool _justEndedDownshiftHold;
 
     /// <summary>
     /// 最近 <see cref="SteerHistoryMs"/> 内的「转向绝对值峰值」。
@@ -312,6 +384,8 @@ public sealed class ShiftPointLearner : IDisposable
                 _lastGear = packet.GearNumber;
             }
 
+            // 离开比赛状态：断油回落工况断开，回图后重新观察。
+            ResetCutStateLocked(int.MinValue);
             return;
         }
 
@@ -391,6 +465,8 @@ public sealed class ShiftPointLearner : IDisposable
                 _maxRpmWindow.Clear();
                 _lastMaxRpmSampleTick = long.MinValue;
                 maxRpmLog = null;
+                BreakCutRunLocked();
+                ResetCutStateLocked(int.MinValue);
             }
 
             // 量程窗口要**先**更新，下一行的 BuildKey 才用得上新的量程。
@@ -402,20 +478,32 @@ public sealed class ShiftPointLearner : IDisposable
             }
 
             string key = BuildKey(packet);
-            if (!string.Equals(key, _activeKey, StringComparison.Ordinal))
+            bool keyChanged = !string.Equals(key, _activeKey, StringComparison.Ordinal);
+            if (keyChanged)
             {
                 _activeKey = key;
-                _cutWindow.Clear();
+                BreakCutRunLocked();
             }
 
             if (!moving)
             {
-                // 停着：把断油窗口清掉，否则起步后头 1.2 秒会和原地攒的样本混在一起。
-                _cutWindow.Clear();
+                // 停着：断开工况并清回落状态，否则起步后会拿停车前的峰值出证据。
+                BreakCutRunLocked();
+                ResetCutStateLocked(int.MinValue);
+                if (_profiles.TryGetValue(key, out ShiftPointProfile? parkedProfile))
+                {
+                    parkedProfile.CutCandidate = null;
+                }
             }
             else
             {
                 ShiftPointProfile profile = GetOrCreateProfile(key, StableMaxRpm(packet));
+                if (keyChanged)
+                {
+                    profile.CutCandidate = null;
+                    // 换车/换键：旧键的回落状态不得跨档案出证据。
+                    ResetCutStateLocked(int.MinValue);
+                }
 
                 // 最高档位每帧记录（不受 WOT/断油采样条件限制），换挡提示用它判断是否最高档。
                 // 只接受 1~10 的有效前进档：11 是换挡中、0/-1 是空档/倒挡。
@@ -479,8 +567,9 @@ public sealed class ShiftPointLearner : IDisposable
                 // 停着不攒峰值：原地轰到 8500 的峰值不能变成起步后第一次升挡的样本。
                 _gearPeakRpm = 0;
             }
-            else if (packet.CurrentEngineRpm > _gearPeakRpm && IsPeakSampleEligible(packet))
+            else if (!_downshiftHold && packet.CurrentEngineRpm > _gearPeakRpm && IsPeakSampleEligible(packet))
             {
+                // 降档保护期间不记档内峰值：降档拖出来的高转不能变成升挡样本（如 3085 的 5档:8000）。
                 _gearPeakRpm = packet.CurrentEngineRpm;
             }
 
@@ -525,35 +614,7 @@ public sealed class ShiftPointLearner : IDisposable
     /// </remarks>
     public double GetRedlineRatio(in ForzaDataPacket packet)
     {
-        double max = StableMaxRpm(packet);
-        (double cut, bool learned) = GetCutRpmInfo(packet);
-
-        if (!learned)
-        {
-            // 自动挡：断油学不到，只能看游戏在哪里换挡；换挡点之后才是红区。
-            double? shiftRpm = GetMedianShiftRpm(packet);
-            if (shiftRpm is double autoShift && autoShift > 0)
-            {
-                return Math.Clamp(ClampToMaxWot(packet, autoShift) / max, 0.50, 0.98);
-            }
-
-            // 一条样本都没有时的兜底：用「全油门跑到过的最高转速」。
-            // 它不依赖采样时机，比固定 0.90 更贴近这台车实际能到的地方。
-            double maxWot = ValidMaxWotRpm(packet);
-            if (maxWot > 0)
-            {
-                return Math.Clamp(maxWot / max, 0.50, 0.98);
-            }
-
-            return AutoRedlineRatio;
-        }
-
-        double margin = Math.Max(0, max - cut);
-        double cutRatio = cut / max;
-        double factor = cutRatio < LowCutRatioThreshold ? RedlineWidthFactorLow : RedlineWidthFactorHigh;
-        double redline = max - (margin * factor);
-
-        return Math.Clamp(redline / max, 0.50, 0.98);
+        return ResolveCut(packet).RedlineRatio;
     }
 
     /// <summary>
@@ -767,11 +828,10 @@ public sealed class ShiftPointLearner : IDisposable
     /// <summary>(预警、最佳换挡) 的转速比例，供换挡提示。</summary>
     public (double Warn, double Best) GetShiftHintRatios(in ForzaDataPacket packet)
     {
-        (double cut, _) = GetCutRpmInfo(packet);
-        double max = StableMaxRpm(packet);
+        CutResolution resolution = ResolveCut(packet);
         return (
-            Math.Clamp(cut * WarnFactor / max, 0.30, 1.0),
-            Math.Clamp(cut * ShiftFactor / max, 0.30, 1.0));
+            Math.Clamp(resolution.AdoptedCutRpm * WarnFactor / resolution.MaxRpm, 0.30, 1.0),
+            Math.Clamp(resolution.AdoptedCutRpm * ShiftFactor / resolution.MaxRpm, 0.30, 1.0));
     }
 
     /// <summary>该车已见最高的 WOT 转速；自动挡用它作为断油估计。</summary>
@@ -788,7 +848,7 @@ public sealed class ShiftPointLearner : IDisposable
     /// <summary>
     /// 当前车辆是否已学到断油点。
     /// <para>
-    /// **必须走 <see cref="GetCutRpmInfo"/> 的判定，不能只看 `CutRpm > 0`**（2026-12-01 修）。
+    /// **必须走 <see cref="ResolveCut"/> 的同一套仲裁，不能只看 `CutRpm > 0`**（2026-12-01 修）。
     /// 旧实现直接读 `profile.CutRpm`，漏掉了饱和过滤 —— 对 car 1124 那种 7960（= 99.5% max）
     /// 的存量脏值，它说「学到了」而 <see cref="GetCutInfo"/> 说「没学到」，
     /// 同一个问题两个公开 API 给出**相反答案**。谁拿它做判断都会踩坑。
@@ -796,53 +856,191 @@ public sealed class ShiftPointLearner : IDisposable
     /// </summary>
     public bool HasLearnedCut(in ForzaDataPacket packet)
     {
-        return GetCutRpmInfo(packet).Learned;
+        return ResolveCut(packet).CutAdopted;
+    }
+
+    /// <summary>断油证据可信度：无断油 / 暂定（旧数据、单窗口或窗口间不一致）/ 可信（多窗口一致）。</summary>
+    private enum CutTrust
+    {
+        None,
+        Provisional,
+        Trusted,
+    }
+
+    /// <summary>一次证据仲裁的最终结论；红区、断油点、换挡提示全部共用这一份结果。</summary>
+    private readonly record struct CutResolution(
+        double MaxRpm,
+        double RedlineRatio,
+        double AdoptedCutRpm,
+        bool CutAdopted);
+
+    /// <summary>
+    /// 证据仲裁：断油、升挡中位、MaxWot 三类证据统一裁决红区，并决定断油点是否被采用。
+    /// <para>
+    /// ① 无断油 → 升挡中位 → MaxWot → 0.90；
+    /// ② 暂定断油且断油比例 &lt; 0.88：低比例断油公式不可靠（会把红区拉到升挡点之前），
+    ///    改用升挡中位 → MaxWot → 0.90，断油点不采用；
+    /// ③ 暂定断油且断油比例 ≥ 0.88：断油公式为主，升挡中位只在低于断油点时作下限护栏
+    ///    （与可信分支同一口径，红区不得被推到断油点之后）；
+    /// ④ 可信断油（≥2 个独立工况窗口且 2% 内一致）：断油公式为主，
+    ///    仅当升挡中位低于断油点且高于公式结果时托底。
+    /// </para>
+    /// </summary>
+    private CutResolution ResolveCut(in ForzaDataPacket packet)
+    {
+        lock (_gate)
+        {
+            double max = StableMaxRpm(packet);
+            double fallbackCut = max * FallbackRedlineRatio;
+            double maxWot = ValidMaxWotRpm(packet);
+
+            ShiftPointProfile? profile = _profiles.TryGetValue(BuildKey(packet), out ShiftPointProfile? found)
+                ? found
+                : null;
+
+            double? shiftRpm = profile is not null ? MedianShiftRpmFromProfile(profile) : null;
+            if (shiftRpm is double rawShift)
+            {
+                shiftRpm = rawShift > 0 ? ClampToMaxWot(packet, rawShift) : null;
+            }
+
+            double cut = 0;
+            bool hasCut = false;
+            CutTrust trust = CutTrust.None;
+            if (profile is not null)
+            {
+                hasCut = TryReadCutRpm(profile, max, out cut);
+                if (hasCut)
+                {
+                    trust = ComputeCutTrust(profile);
+                }
+            }
+
+            if (!hasCut)
+            {
+                double redlineRpm = shiftRpm ?? (maxWot > 0 ? maxWot : max * AutoRedlineRatio);
+                return new CutResolution(
+                    max,
+                    Math.Clamp(redlineRpm / max, 0.50, 0.98),
+                    fallbackCut,
+                    false);
+            }
+
+            double cutRatio = cut / max;
+            double margin = Math.Max(0, max - cut);
+            double factor = cutRatio < LowCutRatioThreshold ? RedlineWidthFactorLow : RedlineWidthFactorHigh;
+            double formulaRedline = max - (margin * factor);
+
+            double resolvedRedline;
+            bool adopted;
+
+            if (trust == CutTrust.Provisional && cutRatio < LowCutRatioThreshold)
+            {
+                // 暂定断油 + 低断油比例：红区不能由这条不可信公式主导，回退升挡证据链。
+                resolvedRedline = shiftRpm ?? (maxWot > 0 ? maxWot : max * AutoRedlineRatio);
+                adopted = false;
+            }
+            else if (trust == CutTrust.Trusted && shiftRpm is double trustedShift)
+            {
+                // 可信断油：断油公式为主；升挡中位只在低于断油点时作下限护栏。
+                resolvedRedline = trustedShift < cut && formulaRedline < trustedShift
+                    ? trustedShift
+                    : formulaRedline;
+                adopted = true;
+            }
+            else if (shiftRpm is double provisionalShift)
+            {
+                // 暂定断油 + 高断油比例：与可信分支同一口径，断油公式为主；
+                // 升挡中位只在低于断油点时才作下限护栏（不得把红区推到断油点之后）。
+                resolvedRedline = provisionalShift < cut && formulaRedline < provisionalShift
+                    ? provisionalShift
+                    : formulaRedline;
+                adopted = true;
+            }
+            else
+            {
+                resolvedRedline = formulaRedline;
+                adopted = true;
+            }
+
+            return new CutResolution(
+                max,
+                Math.Clamp(resolvedRedline / max, 0.50, 0.98),
+                adopted ? cut : fallbackCut,
+                adopted);
+        }
     }
 
     /// <summary>
-    /// 断油值取**最近 3 个样本**的中位数，而不是全部历史的中位数。
-    /// 理由（2026-11-21 用户提出）：旧的学习值一旦学错，用全历史中位数会被陈旧样本永久锚住，
-    /// 新样本再准也纠正不过来。只取最近 3 个，旧值会随新样本自然淘汰，等于给了自动纠错能力。
+    /// 读断油点：最近 3 个样本的饱和过滤中位数（沿用旧口径）；兼容只有单一 CutRpm 的旧数据。
+    /// **饱和样本在读的时候也要挡**（2026-11-22）：实测 car 1124 的断油 = 7960 = 99.5% max，
+    /// 是当年强行降档把转速拖到限速器学的。读时视为「没学到」。
     /// </summary>
-    /// <remarks>
-    /// **饱和样本在读的时候也要挡**（2026-11-22）：采样侧已经有 <see cref="CutSaturationRatio"/> 那道闸，
-    /// 但存量数据里还留着修复之前学进去的脏值 —— 实测 car 1124 的断油 = 7960 = 99.5% max，
-    /// 是当年强行降档把转速拖到限速器学的。这种值拿去套公式会得到 98% 的红区，整辆车报废。
-    /// 读时视为「没学到」，让它回落到升挡中位数，不用让用户手工清档。
-    /// </remarks>
-    private (double Rpm, bool Learned) GetCutRpmInfo(in ForzaDataPacket packet)
+    private static bool TryReadCutRpm(ShiftPointProfile profile, double max, out double cut)
     {
-        double max = StableMaxRpm(packet);
         double saturation = max * CutSaturationRatio;
-
-        lock (_gate)
+        if (profile.CutValues.Count > 0)
         {
-            if (_profiles.TryGetValue(BuildKey(packet), out ShiftPointProfile? profile))
+            int take = Math.Min(RecentCutSampleCount, profile.CutValues.Count);
+            List<double> recent = profile.CutValues
+                .GetRange(profile.CutValues.Count - take, take)
+                .Where(value => value > 0 && value < saturation)
+                .ToList();
+            if (recent.Count > 0)
             {
-                if (profile.CutValues.Count > 0)
-                {
-                    int take = Math.Min(RecentCutSampleCount, profile.CutValues.Count);
-                    List<double> recent = profile.CutValues
-                        .GetRange(profile.CutValues.Count - take, take)
-                        .Where(value => value > 0 && value < saturation)
-                        .ToList();
-
-                    if (recent.Count > 0)
-                    {
-                        return (Median(recent), true);
-                    }
-                }
-
-                // 兼容旧版本数据（只有单一 CutRpm，没有样本列表）。
-                // 同样是饱和脏值就当作没学到。
-                if (profile.CutRpm is double legacy && legacy > 0 && legacy < saturation)
-                {
-                    return (legacy, true);
-                }
+                cut = Median(recent);
+                return true;
             }
         }
 
-        return (max * FallbackRedlineRatio, false);
+        if (profile.CutRpm is double legacy && legacy > 0 && legacy < saturation)
+        {
+            cut = legacy;
+            return true;
+        }
+
+        cut = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// 断油证据可信度：老数据（版本 0）永远是暂定；版本 1 要有 ≥2 个独立窗口且最近最多 3 个窗口的
+    /// 极差 ≤ 中位数 × <see cref="CutCandidateTolerance"/> 才算可信。
+    /// 绝不拿 <see cref="ShiftPointProfile.CutValues"/> 的条数冒充独立确认次数。
+    /// </summary>
+    private static CutTrust ComputeCutTrust(ShiftPointProfile profile)
+    {
+        if (profile.CutEvidenceVersion < CutEvidenceVersionCurrent)
+        {
+            return CutTrust.Provisional;
+        }
+
+        List<double>? values = profile.IndependentCutValues;
+        if (values is null || values.Count < MinIndependentCutSamplesTrusted)
+        {
+            return CutTrust.Provisional;
+        }
+
+        int take = Math.Min(MaxIndependentCutSamples, values.Count);
+        List<double> recent = values.GetRange(values.Count - take, take);
+        double min = double.MaxValue;
+        double maxValue = double.MinValue;
+        for (int i = 0; i < recent.Count; i++)
+        {
+            double value = recent[i];
+            if (!double.IsFinite(value) || value <= 0)
+            {
+                return CutTrust.Provisional;
+            }
+
+            min = Math.Min(min, value);
+            maxValue = Math.Max(maxValue, value);
+        }
+
+        double median = Median(recent);
+        return maxValue - min <= median * CutCandidateTolerance
+            ? CutTrust.Trusted
+            : CutTrust.Provisional;
     }
 
     /// <summary>清空全部车辆的学习结果（内存 + 磁盘 + 量程缓存），**不留任何残留**。</summary>
@@ -870,7 +1068,8 @@ public sealed class ShiftPointLearner : IDisposable
             _activeKey = string.Empty;
             _activeCarIdentity = null;
             _activeRpmIdentity = null;
-            _cutWindow.Clear();
+            _cutRunRecorded = false;
+            ResetCutStateLocked(int.MinValue);
 
             // 量程：缓存、窗口、采样节流全部归零，让清空后的第一帧重新从当帧读数起算。
             _maxRpmWindow.Clear();
@@ -932,34 +1131,36 @@ public sealed class ShiftPointLearner : IDisposable
     {
         lock (_gate)
         {
-            if (_profiles.TryGetValue(BuildKey(packet), out ShiftPointProfile? profile))
-            {
-                double[] sorted = profile.Shifts
-                    .Where(sample => sample.Gear > 1 && sample.Rpm > 0)
-                    .TakeLast(RecentShiftSampleCount)
-                    .Select(sample => sample.Rpm)
-                    .OrderBy(rpm => rpm)
-                    .ToArray();
+            return _profiles.TryGetValue(BuildKey(packet), out ShiftPointProfile? profile)
+                ? MedianShiftRpmFromProfile(profile)
+                : null;
+        }
+    }
 
-                if (sorted.Length >= MinShiftSamplesForRedline)
-                {
-                    // 2026-11-30 修：原本写的是 `values[values.Length / 2]`，
-                    // 偶数条时取的是**上一个元素**而不是中间两个的平均值 —— 样本 1→2 条时取值会跳变。
-                    // 改走统一的 Median()，与断油点同一个口径。
-                    return Median(sorted.ToList());
-                }
-            }
+    /// <summary>升挡中位数：最近 3 条有效样本（排除 1 档），不足 2 条返回 null。</summary>
+    private static double? MedianShiftRpmFromProfile(ShiftPointProfile profile)
+    {
+        double[] sorted = profile.Shifts
+            .Where(sample => sample.Gear > 1 && sample.Rpm > 0)
+            .TakeLast(RecentShiftSampleCount)
+            .Select(sample => sample.Rpm)
+            .OrderBy(rpm => rpm)
+            .ToArray();
+
+        if (sorted.Length < MinShiftSamplesForRedline)
+        {
+            return null;
         }
 
-        return null;
+        // 2026-11-30 修：偶数条必须取中间两个的平均，不能取 values[Length / 2]。
+        return Median(sorted.ToList());
     }
 
     /// <summary>断油点与最大转速；用于换挡提示灯组计算。</summary>
     public (double CutRpm, double MaxRpm, bool Learned) GetCutInfo(in ForzaDataPacket packet)
     {
-        double max = StableMaxRpm(packet);
-        (double cut, bool learned) = GetCutRpmInfo(packet);
-        return (cut, max, learned);
+        CutResolution resolution = ResolveCut(packet);
+        return (resolution.AdoptedCutRpm, resolution.MaxRpm, resolution.CutAdopted);
     }
 
     /// <summary>该车已学到的最高档位；0 表示还没学到。</summary>
@@ -985,13 +1186,79 @@ public sealed class ShiftPointLearner : IDisposable
         {
             // ⚠️ 传进来的必须是**稳定化后**的量程（调用方已传 `StableMaxRpm`），
             // 不能是当帧 `packet.EngineMaxRpm` —— 过渡帧的偏小值会被永久写进档案。
-            profile = new ShiftPointProfile();
+            profile = new ShiftPointProfile { CutEvidenceVersion = CutEvidenceVersionCurrent };
             _profiles[key] = profile;
         }
 
         return profile;
     }
 
+    /// <summary>当前连续全油门工况结束：开一个新的独立证据窗口（不归零已有 CutValues）。</summary>
+    private void BreakCutRunLocked()
+    {
+        _cutRunRecorded = false;
+    }
+
+    /// <summary>断油回落状态重置（档位切换 / 静止 / 非资格帧 / 换车换键 / ClearAll / 离开比赛状态）。</summary>
+    private void ResetCutStateLocked(int gear)
+    {
+        _cutGear = gear;
+        _cutPeakRpm = 0;
+        _cutPeakSpeedKmh = 0;
+        _cutFalling = false;
+        _cutTroughRpm = 0;
+        _cutFallTickMs = 0;
+        if (gear == int.MinValue)
+        {
+            // 全量重置（静止 / 换车换键 / ClearAll / 离开比赛）：降档保护也一并结束。
+            _downshiftHold = false;
+        }
+    }
+
+    /// <summary>锯齿幅度分档：名义量程（先归整到整转）&lt; 7500 用 45，否则 100。</summary>
+    private static double SawAmplitude(double maxRpm)
+    {
+        return Math.Round(maxRpm) < LowRpmEngineMax ? CutSawAmplitudeRpmMinimal : CutSawAmplitudeRpmHigh;
+    }
+
+    /// <summary>
+    /// 每个独立工况窗口只记一条断油证据；同窗口内后续命中只更新 CutValues，不再增加独立证据。
+    /// </summary>
+    private void RecordIndependentCutLocked(ShiftPointProfile profile, double rpm)
+    {
+        if (_cutRunRecorded)
+        {
+            return;
+        }
+
+        _cutRunRecorded = true;
+        profile.CutEvidenceVersion = CutEvidenceVersionCurrent;
+        List<double> values = profile.IndependentCutValues;
+        if (values is null)
+        {
+            values = [];
+            profile.IndependentCutValues = values;
+        }
+
+        values.Add(rpm);
+        while (values.Count > MaxIndependentCutSamples)
+        {
+            values.RemoveAt(0);
+        }
+    }
+
+    /// <summary>
+    /// 断油回落签名检测（2026-12-18 简化，替代 20 帧窗口 + V 形触碰链）。
+    /// <para>
+    /// 资格帧里跟踪本档峰值 → 转速从峰值回落 ≥1 个锯齿幅度（45/100）即触发 →
+    /// 回升 ≥1 幅度 / 换挡帧 / 触发后 <see cref="CutFallTimeoutMs"/> 超时 → 定稿写入 峰值 − 40。
+    /// 「抖一两下就换挡」时换挡帧就是定稿点；慢弹跳车由 500ms 超时兜底。
+    /// 触发那一帧就回落 &gt;3×幅度、或回落中车速骤降 &gt;2 km/h / 相对峰值帧上涨超限才整段作废；
+    /// 触发之后继续掉深（换挡时 400~900 的落差）不再作废，照常按换挡帧 / 回升 / 超时定稿。
+    /// 降档（档位变小）当帧整帧丢弃，且到下一次升挡前整段不采信
+    ///（不更新 MaxWotRpm / 不产证据 / 不记档内峰值）。
+    /// </para>
+    /// </summary>
     private void ObserveCut(
         in ForzaDataPacket packet,
         long tickMs,
@@ -999,60 +1266,73 @@ public sealed class ShiftPointLearner : IDisposable
         ref string[] pendingLogs,
         ref int logCount)
     {
-        bool wot = packet.ThrottleNormalized >= WotThreshold && packet.BrakeNormalized <= 0.05;
+        int gear = packet.GearNumber;
         double maxRpm = StableMaxRpm(packet);
         double rpm = packet.CurrentEngineRpm;
+        double amplitude = SawAmplitude(maxRpm);
 
-        // 降档立刻清窗：高速降档刹车的瞬间，转速会被档位拖到限速器，
-        // 锯齿特征和断油几乎一样，会污染学习结果（2026-11-21 用户实测发现）。
-        if (_lastGear >= 1 && packet.GearNumber >= 1 && packet.GearNumber < _lastGear)
+        // 空档 / 倒挡 / 换挡中（0/-1/11）：不学习；清回落状态但不改跟踪档位，紧接着的降档判定才不会被冲掉。
+        if (gear is < 1 or > 10)
         {
-            _cutWindow.Clear();
+            BreakCutRunLocked();
+            ResetCutStateLocked(_cutGear);
             return;
         }
 
-        if (!wot
-            || packet.GearNumber is < 1 or > 10
-            || packet.ClutchNormalized > 0.5
-            || rpm < maxRpm * CutMinRpmRatio)
+        // 档位变化：升挡时先给上一档还在回落中的采样定稿（升挡时转速已经掉下来），再重置新档状态。
+        if (_cutGear != gear)
         {
-            _cutWindow.Clear();
+            bool hadGear = _cutGear is >= 1 and <= 10;
+            bool upshift = hadGear && gear == _cutGear + 1;
+            bool downshift = hadGear && gear < _cutGear;
+
+            if (upshift && _cutFalling)
+            {
+                TryFinalizeCutLocked(profile, _cutPeakRpm, maxRpm, ref pendingLogs, ref logCount);
+            }
+
+            // 档位变化断开工况（独立证据窗口）；重置新档状态。
+            BreakCutRunLocked();
+            ResetCutStateLocked(gear);
+
+            // 降档：当帧整帧丢弃，并一直到下一次升挡前都不采信
+            //（强行降档/被车轮拖到限速器的高转不是断油；后续爬升帧也不得污染 MaxWotRpm）。
+            if (downshift)
+            {
+                _downshiftHold = true;
+                return;
+            }
+
+            // 升挡（或首次进入）：结束上一段降档保护。
+            // ⚠️ 刚结束保护的那次升挡帧不得记录升挡样本：保护期间档内峰值被冻结为 0，
+            // ObserveUpshift 会退回 _lastRpm（保护期最后一帧、可能被降档拖高）照样入库
+            //（3085 的「5档:8000」脏样本就是这条路）。先置「本帧刚结束降档保护」标记，
+            // 交给 ObserveUpshift 当帧消费（清除时机见 _justEndedDownshiftHold 字段注释）。
+            _justEndedDownshiftHold = _downshiftHold;
+            _downshiftHold = false;
+        }
+
+        if (_downshiftHold)
+        {
+            BreakCutRunLocked();
             return;
         }
 
-        // 转速贴满表 = 饱和，不是真断油：
-        //   - 强行降档把转速拖到限速器
-        //   - 腾空 / 撞墙等异常让转速爆表
-        //   - 游戏数值本身到顶
-        // 这类样本学进去会让断油点 = Max - 40，红区直接贴到满表（2026-11-21 实测 car 1124）。
-        if (rpm >= maxRpm * CutSaturationRatio)
-        {
-            _cutWindow.Clear();
-            return;
-        }
-
-        // 打滑时轮胎空转会把转速糊高，锯齿特征和真断油几乎一样，不能当作可用样本。
-        // **全档位生效，且 1 档额外收紧**（2026-12-01 修）：
-        //   ① 旧实现只挡 1 档（`GearNumber == 1 && slip > 1.2`），而实测 car 4232（自动挡）
-        //      是在 **3 档滑移 8.61 / 4 档 7.74** 的降档加速工况下学进假断油 8830 的，
-        //      那道闸对 2 档以上完全无效 → 已改成全档位。
-        //   ② ⚠️ **改的时候不能把 1 档的 1.2 一起放宽到 1.5**：1 档齿比最密，轮胎最容易空转，
-        //      原先单给它的是更严的 1.2。直接换成 `slip > ShiftSamplingSlip(1.5)` 等于**放宽了**
-        //      1 档，实测（2026-12-01 04:35 那局）`MaxWotRpm` 又爬到 8852（98.4%）。
-        //      现在两条并列：全档位 1.5 是**新增**下限，1 档 1.2 是**保留**的旧限制。
+        // 资格闸（沿用旧规则）：全油门、松离合、转速在 0.75~0.99×max 之间、
+        // 不打滑（1 档更严）、不持续转弯。任一不满足：断开工况并清回落状态。
+        bool wot = packet.ThrottleNormalized >= WotThreshold && packet.BrakeNormalized <= 0.05;
         double slip = AverageSlip(packet);
-        if (slip > ShiftSamplingSlip
-            || (packet.GearNumber == 1 && slip > CutSlipGearOne))
+        bool eligible = wot
+            && packet.ClutchNormalized <= 0.5
+            && rpm >= maxRpm * CutMinRpmRatio
+            && rpm < maxRpm * CutSaturationRatio
+            && slip <= ShiftSamplingSlip
+            && !(gear == 1 && slip > CutSlipGearOne)
+            && _steerHoldMs <= SteerHoldLimitMs;
+        if (!eligible)
         {
-            _cutWindow.Clear();
-            return;
-        }
-
-        // 持续转弯（方向盘按住超过 0.5 秒）不是直线加速，丢弃窗口；
-        // 直线上的短促修正不受影响。
-        if (_steerHoldMs > SteerHoldLimitMs)
-        {
-            _cutWindow.Clear();
+            BreakCutRunLocked();
+            ResetCutStateLocked(gear);
             return;
         }
 
@@ -1061,139 +1341,136 @@ public sealed class ShiftPointLearner : IDisposable
             profile.MaxWotRpm = rpm;
         }
 
-        while (_cutWindow.Count > 0 && tickMs - _cutWindow.Peek().Tick > CutWindowMs)
-        {
-            _cutWindow.Dequeue();
-        }
-
-        _cutWindow.Enqueue((rpm, packet.SpeedKmh, tickMs));
-        if (_cutWindow.Count < CutMinSamples)
-        {
-            return;
-        }
-
-        (double Rpm, double SpeedKmh, long Tick)[] samples = _cutWindow.ToArray();
-        double windowMax = double.MinValue;
-        double windowMin = double.MaxValue;
-        int rises = 0;
-        int falls = 0;
-        for (int i = 0; i < samples.Length; i++)
-        {
-            windowMax = Math.Max(windowMax, samples[i].Rpm);
-            windowMin = Math.Min(windowMin, samples[i].Rpm);
-            if (i > 0)
-            {
-                if (samples[i].Rpm > samples[i - 1].Rpm)
-                {
-                    rises++;
-                }
-                else if (samples[i].Rpm < samples[i - 1].Rpm)
-                {
-                    falls++;
-                }
-            }
-        }
-
-        // 真实断油是锯齿：峰值不再上升且反复回落；普通加速只有上升、没有回落。
-        // 阈值随排量/动力水平分三档 —— 小马力车复油后转速回升很软，锯齿常常只有 45~60 rpm。
-        // 防误判主要靠下面的「转速平台 drift ≤ 40」和 falls ≥ 3，幅度阈值只负责挡掉完全没起伏的匀速。
-        double amplitude = maxRpm < LowRpmEngineMax
-            ? CutSawAmplitudeRpmMinimal
-            : CutSawAmplitudeRpmHigh;
-        if (rises < CutMinRises || falls < CutMinFalls || windowMax - windowMin < amplitude)
-        {
-            return;
-        }
-
-        int half = samples.Length / 2;
-        double firstSpeedSum = 0;
-        double secondSpeedSum = 0;
-        double firstHalfMax = double.MinValue;
-        double secondHalfMax = double.MinValue;
-        for (int i = 0; i < samples.Length; i++)
-        {
-            if (i < half)
-            {
-                firstSpeedSum += samples[i].SpeedKmh;
-                firstHalfMax = Math.Max(firstHalfMax, samples[i].Rpm);
-            }
-            else
-            {
-                secondSpeedSum += samples[i].SpeedKmh;
-                secondHalfMax = Math.Max(secondHalfMax, samples[i].Rpm);
-            }
-        }
-
-        // 断油平台时动力中断；但**车速仍可能上升**——断油只切断推力，惯性还在，
-        // 低档短齿比的车尤其明显（1 档一个断油周期约 +2.6 km/h）。
-        // 所以低档放宽到 5 km/h，高档维持 1.5：真正用来防「高转巡航」的是下面的转速平台判定。
-        double speedRiseLimit = packet.GearNumber <= CutLowGearThreshold
+        // 车速上涨闸：断油只断推力、不断惯性，回落期间车速允许小幅上涨；
+        // 低档（≤3）齿比短、惯性涨速最明显，放宽到 5 km/h，其余档位用严格值。
+        double speedRiseLimit = gear <= CutLowGearThreshold
             ? CutSpeedRiseToleranceLowGear
             : CutSpeedRiseTolerance;
-        double firstSpeedAvg = firstSpeedSum / half;
-        double secondSpeedAvg = secondSpeedSum / (samples.Length - half);
-        double speedDelta = secondSpeedAvg - firstSpeedAvg;
 
-        if (speedDelta > speedRiseLimit)
+        if (!_cutFalling)
         {
-            return;
-        }
-
-        // 车速明显下降 → 这是降档制动 / 拖档，不是断油（断油时车速只涨不跌）。
-        if (speedDelta < -CutSpeedDropTolerance)
-        {
-            return;
-        }
-
-        // 转速平台（主判据）：断油时两半段的峰值都贴着限速器，差值很小；
-        // 高转巡航 / 上坡 WOT 时转速还在爬，这条会失败。
-        // 后半段仍明显高于前半段 → 还在加速，不是平台。
-        if (secondHalfMax - firstHalfMax > CutPlatformDriftRpm)
-        {
-            return;
-        }
-
-        // 断油点不可能明显低于该车已跑到的最高 WOT 转速；
-        // 高转巡航/转向时转速停在较低区间，不满足这条会被拒绝。
-        if (profile.MaxWotRpm > 0 && windowMax < profile.MaxWotRpm * MaxWotTolerance)
-        {
-            return;
-        }
-
-        // 只接受「当前帧仍在断油峰值附近」的样本。
-        // 门槛必须跟着实际锯齿幅度走：高动力车锯齿 100 rpm，谷底时 |rpm - windowMax| 就有 100，
-        // 用固定的 80（CutExtensionRpm*2）会把谷底那一半样本全丢掉。
-        if (Math.Abs(rpm - windowMax) > amplitude * 1.5)
-        {
-            return;
-        }
-
-        double cut = windowMax - CutExtensionRpm;
-        double? median = profile.CutValues.Count > 0 ? Median(profile.CutValues) : null;
-
-        if (median is null)
-        {
-            // 单次检测先作为候选，第二次落在 ±2% 内才确认，避免换挡抖动被当成断油。
-            if (profile.CutCandidate is double candidate
-                && Math.Abs(cut - candidate) <= candidate * CutCandidateTolerance)
+            if (rpm > _cutPeakRpm)
             {
-                double confirmed = (candidate + cut) / 2;
-                profile.CutValues.Add(confirmed);
-                profile.CutRpm = confirmed;
-                profile.CutCandidate = null;
-                profile.CutDeviationCount = 0;
-                _cutWindow.Clear();
-                pendingLogs[logCount++] = $"确认断油点: {confirmed:F0} RPM";
+                _cutPeakRpm = rpm;
+                _cutPeakSpeedKmh = packet.SpeedKmh;
+                return;
             }
-            else
+
+            if (_cutPeakRpm > 0 && rpm <= _cutPeakRpm - amplitude)
             {
-                profile.CutCandidate = cut;
+                // 触发回落：触发那一帧就掉深（>3×幅度）、车速骤降或相对峰值帧上涨超限 → 不是限速器弹跳，整段作废。
+                if (rpm < _cutPeakRpm - amplitude * CutFallDepthMaxFactor
+                    || packet.SpeedKmh < _cutPeakSpeedKmh - CutSpeedDropTolerance
+                    || packet.SpeedKmh > _cutPeakSpeedKmh + speedRiseLimit)
+                {
+                    BreakCutRunLocked();
+                    ResetCutStateLocked(gear);
+                    return;
+                }
+
+                _cutFalling = true;
+                _cutTroughRpm = rpm;
+                _cutFallTickMs = tickMs;
             }
 
             return;
         }
 
-        if (Math.Abs(cut - median.Value) > median.Value * CutOutlierTolerance)
+        // 回落中：相对峰值帧的车速上涨超限（低档 >5 / 其余 >1.5 km/h）→ 高转巡航 / 仍在加速，整段作废。
+        if (packet.SpeedKmh > _cutPeakSpeedKmh + speedRiseLimit)
+        {
+            BreakCutRunLocked();
+            ResetCutStateLocked(gear);
+            return;
+        }
+
+        // 回落中：继续刷新谷底；车速骤降才作废。
+        // 触发之后继续掉深不再作废（换挡时 400~900 的落差算同一次回落的延续），
+        // 等回升 / 换挡帧 / 500ms 超时定稿。
+        if (rpm < _cutTroughRpm)
+        {
+            _cutTroughRpm = rpm;
+            if (packet.SpeedKmh < _cutPeakSpeedKmh - CutSpeedDropTolerance)
+            {
+                BreakCutRunLocked();
+                ResetCutStateLocked(gear);
+                return;
+            }
+        }
+
+        // 定稿：回升 ≥1 幅度，或触发后 500ms 超时（换挡帧定稿在档位变化分支）。
+        // 回升若直接创出新高 → 还在整体爬升（不是限速器平台），按新峰值重来，不定稿。
+        if (rpm >= _cutTroughRpm + amplitude)
+        {
+            if (rpm > _cutPeakRpm)
+            {
+                _cutPeakRpm = rpm;
+                _cutPeakSpeedKmh = packet.SpeedKmh;
+                _cutFalling = false;
+                _cutTroughRpm = 0;
+                return;
+            }
+
+            TryFinalizeCutLocked(profile, _cutPeakRpm, maxRpm, ref pendingLogs, ref logCount);
+            ResetCutStateLocked(gear);
+            return;
+        }
+
+        if (tickMs - _cutFallTickMs >= CutFallTimeoutMs)
+        {
+            TryFinalizeCutLocked(profile, _cutPeakRpm, maxRpm, ref pendingLogs, ref logCount);
+            ResetCutStateLocked(gear);
+        }
+    }
+
+    /// <summary>一次回落定稿：饱和上限 / 断油下限 / MaxWot 门槛通过后写入 峰值 − 40（单次命中直接写入）。</summary>
+    private void TryFinalizeCutLocked(
+        ShiftPointProfile profile,
+        double peakRpm,
+        double maxRpm,
+        ref string[] pendingLogs,
+        ref int logCount)
+    {
+        double cut = peakRpm - CutExtensionRpm;
+        // 下限沿用旧触碰路径（TryRecordTouchCutLocked）：cut < 0.75×max 一律拒绝。
+        // 当前状态机里资格闸（rpm ≥ 0.75×max）+ 回落 ≥1 幅度已保证 cut ≥ 0.75×max + 5，
+        // 该分支实际不可达，仅作防御性一致性检查。
+        if (cut >= maxRpm * CutSaturationRatio || cut < maxRpm * CutMinRpmRatio)
+        {
+            return;
+        }
+
+        if (profile.MaxWotRpm > 0 && peakRpm < profile.MaxWotRpm * MaxWotTolerance)
+        {
+            return;
+        }
+
+        SubmitCutLocked(profile, cut, ref pendingLogs, ref logCount);
+    }
+
+    /// <summary>
+    /// 断油估计提交（一次命中直接写入，不再有候选/二次确认）：
+    /// 首个样本直接写入；偏离中位 &gt;2% 计一次偏离，连续 5 次触发重新学习；
+    /// 一致则追加并取最近 3 个样本中位数。
+    /// </summary>
+    private void SubmitCutLocked(
+        ShiftPointProfile profile,
+        double cut,
+        ref string[] pendingLogs,
+        ref int logCount)
+    {
+        if (profile.CutValues.Count == 0)
+        {
+            profile.CutValues.Add(cut);
+            profile.CutRpm = cut;
+            profile.CutDeviationCount = 0;
+            RecordIndependentCutLocked(profile, cut);
+            pendingLogs[logCount++] = $"学习断油点: {cut:F0} RPM（首个样本，累计 1）";
+            return;
+        }
+
+        double median = Median(profile.CutValues);
+        if (Math.Abs(cut - median) > median * CutOutlierTolerance)
         {
             // 连续多次偏离旧值 → 旧学习值可能错误（误检/换调校），重新学习。
             profile.CutDeviationCount++;
@@ -1204,7 +1481,7 @@ public sealed class ShiftPointLearner : IDisposable
                 profile.CutRpm = cut;
                 profile.CutCandidate = null;
                 profile.CutDeviationCount = 0;
-                _cutWindow.Clear();
+                RecordIndependentCutLocked(profile, cut);
                 pendingLogs[logCount++] = $"断油点重新学习: {cut:F0} RPM";
             }
 
@@ -1218,10 +1495,10 @@ public sealed class ShiftPointLearner : IDisposable
             profile.CutValues.RemoveAt(0);
         }
 
-        // 与 GetCutRpmInfo 保持一致：只用最近 3 个样本，旧值自然淘汰
+        // 与 TryReadCutRpm 保持一致：只用最近 3 个样本，旧值自然淘汰
         int take = Math.Min(RecentCutSampleCount, profile.CutValues.Count);
         profile.CutRpm = Median(profile.CutValues.GetRange(profile.CutValues.Count - take, take));
-        _cutWindow.Clear();
+        RecordIndependentCutLocked(profile, cut);
         pendingLogs[logCount++] = $"学习断油点: {cut:F0} RPM（近 {take} 样本中位 {profile.CutRpm:F0}，累计 {profile.CutValues.Count}）";
     }
 
@@ -1231,6 +1508,12 @@ public sealed class ShiftPointLearner : IDisposable
         ref string[] pendingLogs,
         ref int logCount)
     {
+        // 先取走「本帧刚结束降档保护」标记并立即清除：无论下面哪条路径提前 return
+        //（档位无效 / 不是升挡 / 样本不干净），标记都不会残留到下一帧。
+        // 本方法与 ObserveCut 每帧成对调用（见 Update），标记必然当帧消费。
+        bool endedDownshiftHold = _justEndedDownshiftHold;
+        _justEndedDownshiftHold = false;
+
         int gear = packet.GearNumber;
 
         // 换挡瞬间可能出现 0/-1（空档/倒挡）或 11（换挡中），都不算升挡。
@@ -1242,6 +1525,17 @@ public sealed class ShiftPointLearner : IDisposable
         bool upshift = _lastGear >= 1 && gear == _lastGear + 1;
         if (!upshift)
         {
+            return;
+        }
+
+        // 刚结束降档保护的那一次升挡帧：整帧跳过，不采样也不打「记录」日志。
+        // 保护期间档内峰值被冻结为 0，往下走 sampledRpm 必然退回 _lastRpm
+        //（保护期最后一帧、可能被降档拖高），正是 3085 的「5档:8000」脏样本来源。
+        // 只跳过这一帧：保护期内的其它帧被 _downshiftHold 挡住，下一次正常升挡照常记样本。
+        if (endedDownshiftHold)
+        {
+            pendingLogs[logCount++] =
+                $"[换挡学习] 跳过 {_lastGear}->{gear}: 刚结束降档保护（峰值冻结，退回转速 {_lastRpm:F0} 不可信）";
             return;
         }
 
@@ -1460,6 +1754,36 @@ public sealed class ShiftPointLearner : IDisposable
                 pair.Value.MaxGearSeen = 0;
             }
 
+            // 证据版本/独立窗口迁移：
+            //   老数据没有这两个字段 → 版本 0，来源不可验证（暂定 C1）。
+            //   绝不能拿 CutValues.Count 冒充独立确认次数 —— 同一段全油门反复确认也算不出独立性。
+            if (pair.Value.CutEvidenceVersion <= 0)
+            {
+                pair.Value.CutEvidenceVersion = 0;
+                pair.Value.IndependentCutValues = [];
+            }
+            else
+            {
+                List<double> clean = [];
+                if (pair.Value.IndependentCutValues is not null)
+                {
+                    foreach (double value in pair.Value.IndependentCutValues)
+                    {
+                        if (double.IsFinite(value) && value > 0)
+                        {
+                            clean.Add(value);
+                        }
+                    }
+                }
+
+                if (clean.Count > MaxIndependentCutSamples)
+                {
+                    clean = clean.GetRange(clean.Count - MaxIndependentCutSamples, MaxIndependentCutSamples);
+                }
+
+                pair.Value.IndependentCutValues = clean;
+            }
+
             loaded[pair.Key] = pair.Value;
         }
 
@@ -1503,6 +1827,8 @@ public sealed class ShiftPointLearner : IDisposable
                 CutValues = [.. source.CutValues],
                 CutCandidate = source.CutCandidate,
                 CutDeviationCount = source.CutDeviationCount,
+                CutEvidenceVersion = source.CutEvidenceVersion,
+                IndependentCutValues = [.. source.IndependentCutValues],
                 MaxWotRpm = source.MaxWotRpm,
                 MaxGearSeen = source.MaxGearSeen,
                 ShiftDeviationCount = source.ShiftDeviationCount,

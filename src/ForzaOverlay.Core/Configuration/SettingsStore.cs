@@ -127,7 +127,17 @@ public static class SettingsStore
             settings.ShiftHintStyle = HudShiftHintStyle.Off;
         }
 
-        // 仪表样式越界（例如未来版本用了 9+ 又回退）一律回落经典，别让下拉框空着。
+        // 按键可视化样式越界（含存量配置里的 0 / 1）统一归到霓虹。
+        if (!Enum.IsDefined(settings.KeyVizStyle))
+        {
+            settings.KeyVizStyle = HudKeyVizStyle.Neon;
+        }
+
+        // 虚拟键码只接受 0~255；0 表示未绑定，越界会让按键读取查错键。
+        settings.KeyVizUpKey = Math.Clamp(settings.KeyVizUpKey, 0, 255);
+        settings.KeyVizDownKey = Math.Clamp(settings.KeyVizDownKey, 0, 255);
+
+        // 仪表样式越界（含已废弃的 5 / 未来版本用了 9+ 又回退）一律回落经典，别让下拉框空着。
         if (!Enum.IsDefined(settings.InstrumentStyle))
         {
             settings.InstrumentStyle = HudInstrumentStyle.Classic;
@@ -135,6 +145,9 @@ public static class SettingsStore
 
         // 宽高比索引越界会让 ActiveLayout 之外的代码取不到 Profile。
         settings.HudAspectRatio = Math.Clamp(settings.HudAspectRatio, 0, 5);
+
+        // 代理前缀：null 走默认、空白表示「只用直连」、非 http(s) 回退默认（见 DownloadSource）。
+        settings.UpdateProxyPrefix = Update.DownloadSource.NormalizeProxyPrefix(settings.UpdateProxyPrefix);
     }
 
     private static void RestoreProfileIfNull(

@@ -97,7 +97,7 @@ dotnet run --project tools/verify -- --exe src/ForzaOverlay.App/bin/Debug/net8.0
 - **会列同类模块参照**：`peer_reference()` 找出基准尺寸最接近的现有模块，给出它们的 WR / Y。
   这一步是必需的 —— 实测做东京霓虹时同一个 WR 手算了 3 次（0.62 → 0.36 → 0.25），
   全都越界，原因是方表盘与长条表的「基准高/基准宽」不同，代进同一个公式差好几倍。
-  而同样方形的 ES 用的是 0.26，查一眼就对了
+  同类模块的 WR 查一眼就对了
 - **护栏同时给两个上限**：「Y 固定时 WR 上限」和「WR 固定时 Y 上限」，越界立刻标红
 
 ### 现状基线（2026-12-01 实测，供对照）
@@ -212,11 +212,11 @@ python tools/colors.py a.png --premultiplied
 ## snapshot —— 离屏快照（本项目专属）
 
 ```bash
-dotnet run --project tools/snapshot --style <altezza|nfs19|es|ring|driftchain|neon|rally|touge|timeattack|gridarray> -o <输出.png> [参数]
+dotnet run --project tools/snapshot --style <altezza|nfs19|ring|driftchain|neon|rally|touge|timeattack|gridarray> -o <输出.png> [参数]
 ```
 
 **工程约束**：独立 csproj、**不进 `.sln`**，主程序的编译与发布完全不受影响。
-它靠 `InternalsVisibleTo("snapshot")` 访问 `AltezzaScene` / `Nfs19Scene` / `EsScene` / `RingScene` / `DriftChainScene`
+它靠 `InternalsVisibleTo("snapshot")` 访问 `AltezzaScene` / `Nfs19Scene` / `RingScene` / `DriftChainScene`
 等 internal 类 —— **不要把场景类改成 public 来图省事**。
 经典 / GHOST / SHIFT TREE 的绘制写在 `HudScene` 内部、依赖 `AppServices`，暂未接入。
 
@@ -230,7 +230,7 @@ snapshot 把**视口设成和输出画布一致**，于是 `WidthRatio=1` 时 `s
 
 | 参数 | 说明 | 默认 |
 |---|---|---|
-| `--style` | `altezza` / `nfs19` / `es` / `ring` / `driftchain` | `altezza` |
+| `--style` | `altezza` / `nfs19` / `ring` / `driftchain` / `neon` / `rally` / `touge` / `timeattack` / `gridarray` | `altezza` |
 | `--preset` | `extremes`：一次渲染 8 个边界用例 | 无 |
 | `-o, --output` | 输出 PNG | 必填 |
 | `--width` / `--height` | 输出尺寸 | 1100 × 760 |
@@ -306,12 +306,15 @@ HUD 的显示判定（`HudVisibilityRules`）要求：遥测开关开 + 识别�
 | 参数 | 说明 | 默认 |
 |---|---|---|
 | `--exe` | 被测程序路径 | 本工具目录下的 `ForzaFatFishHUD.exe` |
-| `--style` | 13 种样式：`classic` / `festival` / `shifttree` / `nfs19` / `altezza` / `es` / `ring` / `driftchain` / `neon` / `rally` / `touge` / `timeattack` / `gridarray` | `altezza` |
+| `--style` | 12 种仪表样式：`classic` / `festival` / `shifttree` / `nfs19` / `altezza` / `ring` / `driftchain` / `neon` / `rally` / `touge` / `timeattack` / `gridarray` | `altezza` |
 | `-o, --out-dir` | 截图与 `report.md` 的输出目录 | `temp/verify` |
 | `--hold` | 外观用例之后的额外采样秒数（**不足 30 秒会自动提升到 30**） | 60 |
 | `--sample-ms` | 采样间隔 | 1000 |
 | `--warmup` | 启动后预热毫秒 | 3000 |
 | `--port` | 遥测端口 | 23333 |
+| `--keyviz` | 同时开启「按键可视化」模块（`ShowKeyVizPanel=true`），并追加 `keyviz-pressed` / `keyviz-steer-left` 两个用例 | 关 |
+| `--keyviz-style` | 按键可视化样式：`neon` / `nailong` / `bigfish` / `retro` / `warmgray` / `rose` / `apricot`（隐含 `--keyviz`） | `neon` |
+| `--refresh` | HUD 刷新率档位：`0` = 30 FPS、`1` = 60 FPS、`2` = 以游戏发包为准 | `0` |
 
 ### 用例
 
@@ -328,10 +331,11 @@ HUD 的显示判定（`HudVisibilityRules`）要求：遥测开关开 + 识别�
 | `vacuum` | 负增压（进气真空），只给有增压表的样式 |
 | `hot-tires` | 轮胎过热 + 打滑 |
 
-单表盘（es / ring / driftchain / neon / rally / touge / timeattack / gridarray）额外跑 `redline` / `over-redline`；
+单表盘（ring / driftchain / neon / rally / touge / timeattack / gridarray）额外跑 `redline` / `over-redline`；
 shifttree 跑 `leds`；nfs19 跑 `boost-gauge` / `boost-over`；altezza 跑 `three-gauges`。
 neon 额外跑 `backdrop-busy`（盘内背景满载，绘制密度最高工况）；
 rally 与 touge 额外跑 `boost-vacuum` / `boost-positive`（指针式增压小表的真空段与正压段）。
+加 `--keyviz` 时再追加 `keyviz-pressed`（离合/手刹/油门/刹车/右转全亮）与 `keyviz-steer-left`（左转灯亮）。
 
 ### 两个「两步走」的用例
 
@@ -388,8 +392,17 @@ rally 与 touge 额外跑 `boost-vacuum` / `boost-positive`（指针式增压小
 
 ## verify 的基准图
 
-`tools/verify/baseline/` 存着 13 种样式 × 各用例的**裁剪图**（只留 HUD 视口），
-共 122 张。判定线 `tools/judge.py` 直接读它做对比。
+`tools/verify/baseline/` 存着 12 种仪表样式 + 7 种按键可视化样式 × 各用例的**裁剪图**
+（只留 HUD 视口），共 127 张。判定线 `tools/judge.py` 直接读它做对比。
+
+按键可视化样式在 baseline 下各占一个目录 `keyviz-<样式>/`（`neon` / `warmgray` / `rose` /
+`apricot` / `nailong` / `bigfish` / `retro`），每个 2 张：`touge-keyviz-pressed.png` 与
+`touge-keyviz-steer-left.png`。目录名不叫 `touge` 是因为 7 个按键样式共用 touge 仪表，
+同名文件会互相覆盖，也会让不开按键的普通 touge 验证被判「缺失」。判定命令：
+
+```bash
+python tools/judge.py temp/verify-keyviz-warmgray --style keyviz-warmgray
+```
 
 > ⚠️ **喂给 `make_baseline.py` 的目录只能装当前要重拍的那个样式**（`<根>/<样式名>/*.png`）。
 > 实测踩过：把 `temp/verify-all` 整个喂进去，里面躺着的 8 个样式历史截图会被一起重拍，
@@ -414,11 +427,12 @@ python tools/verify/make_baseline.py temp/verify-all tools/verify/baseline
 
 ```bash
 dotnet run --project tools/selftest
-# 通过：53/53，exit 0；有失败：逐条列出期望与实际，exit 1
+# 通过：87/87，exit 0；有失败：逐条列出期望与实际，exit 1
 ```
 
-跑的是 **不依赖绘制和 GPU 的纯逻辑**。当前有三组：`ShiftPointLearner`（38 条）、
-配置升级兼容（13 条）、布局边界（2 条，反射遍历全部 `*Default()` 断言 16:9 下不越界）。
+跑的是 **不依赖绘制和 GPU 的纯逻辑**。当前有四组：`ShiftPointLearner`（67 条）、
+配置升级兼容（13 条）、布局边界（2 条，反射遍历全部 `*Default()` 断言 16:9 下不越界）、
+下载源解析（5 条 · C4：代理前缀归一化 / 候选构造 / `digest` 解析）。
 它**不启动程序、不碰游戏、不碰 `app-work/`**，只要一个临时工作目录。
 
 ### 为什么不用 `dotnet test`
@@ -474,7 +488,7 @@ dotnet run --project tools/selftest
 
 `HasLearnedCut` 曾经只看 `CutRpm > 0`，**没套 `CutSaturationRatio` 饱和过滤**，
 而 `GetCutInfo` 套了 —— car 1124 那种 7960 的脏值，两个公开 API 给出相反答案。
-**2026-12-01 已修**：`HasLearnedCut` 改为直接返回 `GetCutRpmInfo(packet).Learned`，两个入口共用同一套过滤。
+**2026-12-01 已修**：`HasLearnedCut` 改为直接返回 `ResolveCut(packet).CutAdopted`，所有入口共用同一套仲裁与饱和过滤。
 现有两条用例守着它（饱和脏值 + 干净值，两个方向都验一致性）。
 把它改回直接读 `profile.CutRpm` 会立刻变红 —— 已实测。
 
@@ -491,7 +505,7 @@ python tools/judge.py temp/verify-all
 # 只判某个样式
 python tools/judge.py temp/verify-all --style ring
 
-# 基准自检：拿基准跟自己比，应该 122/122 全过
+# 基准自检：拿基准跟自己比，应该 127/127 全过
 python tools/judge.py --self-check
 
 # 换容差档位 / 留一份 JSON
@@ -509,7 +523,7 @@ python tools/judge.py temp/verify-all --tolerance loose --json temp/judge.json
 ### 为什么不用像素差率
 
 实测跨运行噪声是**低幅度、大面积**：`ring-gear-11` 两次跑有 7130 个像素差，但最大幅度只有 16
-（呼吸辉光的相位差）；`es-hot-tires` 是 2837 个像素、幅度 131（打滑红闪）。
+（呼吸辉光的相位差）；打滑红闪的相位差（`hot-tires` 用例）也是低幅度、大面积。
 真正改错配色则是**小面积、高幅度**：167 个像素、幅度 255。
 按差率判会把噪声算成失败、把改色算成通过 —— 方向正好相反。
 
@@ -524,11 +538,11 @@ thr=96 漂 137px）。改成分格统计后，同样的噪声只差 **0.048**，
 
 实测三档在真实跨运行截图上的表现：
 
-| 档位 | ring | es | 适用 |
-|---|---|---|---|
-| `strict` | **3 张误报** | **1 张误报** | 只在同一次运行内比较时用 |
-| `default` | 0 失败 | 0 失败 | **日常用这个** |
-| `loose` | 0 失败 | 0 失败 | 换了显卡驱动 / 系统字体后过渡用 |
+| 档位 | ring | 适用 |
+|---|---|---|
+| `strict` | **3 张误报** | 只在同一次运行内比较时用 |
+| `default` | 0 失败 | **日常用这个** |
+| `loose` | 0 失败 | 换了显卡驱动 / 系统字体后过渡用 |
 
 `strict` 会把呼吸辉光和红闪的正常相位差判成失败 —— 这就是为什么默认不用它。
 
@@ -671,7 +685,7 @@ python tools/render.py page.html --svg out.svg --svg-id cluster --wait 2500
 - `arc` 数齿会漏检 1–3 个（齿尖抗锯齿会让最细处断档）。咬地鲨实测 89/90。
   **要精确数齿，用生成的 C# 源码数，不要从截图数。**
 - `blobs` 用纯 Python 走栈，大区域会慢；加 `--region` 限定范围。
-- snapshot 支持 `altezza` / `nfs19` / `es` / `ring` / `driftchain` / `neon` / `rally` 七种样式；经典 / GHOST / SHIFT TREE 的绘制代码写在 `HudScene` 内部、依赖 `AppServices.CurrentSettings`，暂未接入。
+- snapshot 支持 `altezza` / `nfs19` / `ring` / `driftchain` / `neon` / `rally` / `touge` / `timeattack` / `gridarray` 九种样式；经典 / GHOST / SHIFT TREE 的绘制代码写在 `HudScene` 内部、依赖 `AppServices.CurrentSettings`，暂未接入。
 
 ## 两条测量原则
 

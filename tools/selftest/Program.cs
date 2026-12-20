@@ -42,6 +42,10 @@ internal static class Program
             Console.WriteLine("C3 单元自检：默认布局 16:9 边界");
             Console.WriteLine();
             LayoutBoundsTests.RunAll();
+            Console.WriteLine();
+            Console.WriteLine("C4 单元自检：更新下载源解析");
+            Console.WriteLine();
+            UpdateSourceTests.RunAll();
         }
         catch (Exception ex)
         {

@@ -30,7 +30,6 @@ public static class HudModuleCatalog
         (HudInstrumentStyle.ShiftTree, "SHIFT TREE"),
         (HudInstrumentStyle.Nfs19, "仿NFS19"),
         (HudInstrumentStyle.Altezza, "咬地鲨"),
-        (HudInstrumentStyle.Es, "ES"),
         (HudInstrumentStyle.Ring, "极简弧环"),
         (HudInstrumentStyle.DriftChain, "漂移锁链"),
         (HudInstrumentStyle.TokyoNeon, "东京霓虹"),
@@ -96,17 +95,6 @@ public static class HudModuleCatalog
             IsVisible = static settings => settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.Altezza,
             Read = static profile => profile.AltezzaLayout,
             Write = static (profile, layout) => profile.AltezzaLayout = layout,
-        },
-        new()
-        {
-            Name = "行驶仪表 · ES",
-            BaseWidth = HudLayoutDefaults.EsWidth,
-            BaseHeight = HudLayoutDefaults.EsHeight,
-            AccentColor = "#FF35D6E4",
-            FillColor = "#3335D6E4",
-            IsVisible = static settings => settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.Es,
-            Read = static profile => profile.EsLayout,
-            Write = static (profile, layout) => profile.EsLayout = layout,
         },
         new()
         {
@@ -217,6 +205,17 @@ public static class HudModuleCatalog
             IsVisible = static settings => settings.EnableRedlineCalibration && settings.ShiftHintStyle == HudShiftHintStyle.Rgb3,
             Read = static profile => profile.ShiftHintRgb3Layout,
             Write = static (profile, layout) => profile.ShiftHintRgb3Layout = layout,
+        },
+        new()
+        {
+            Name = "按键可视化",
+            BaseWidth = HudLayoutDefaults.KeyVizWidth,
+            BaseHeight = HudLayoutDefaults.KeyVizHeight,
+            AccentColor = "#FF4DFFC3",
+            FillColor = "#334DFFC3",
+            IsVisible = static settings => settings.ShowKeyVizPanel,
+            Read = static profile => profile.KeyVizLayout,
+            Write = static (profile, layout) => profile.KeyVizLayout = layout,
         },
     };
 }

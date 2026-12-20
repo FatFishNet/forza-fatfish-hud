@@ -17,9 +17,9 @@
 - 触发：看到 `MaxWotRpm` 接近满表就以为红区报废
 - 错误做法：拿 `MaxWotRpm / maxRpm` 直接当红区
 - 正确做法：红区走 `GetRedlineRatio`，`MaxWotRpm` 在自动挡路径里**只做上界钳制**（`ClampToMaxWot`）。中位数低于它时完全不参与计算
-- 验证：实测 car 4232 `MaxWotRpm=8852 (98.4%)` 但升挡中位 8435 → 钳制未生效 → **红区 93.7%，正常**。误以为「96.5% 死锁」是算错了分母。它真正起作用的地方是**断油候选门槛** `MaxWotRpm × 0.99 = 8763`，正常升挡 8435 够不到 → 红区没事但断油学不到
+- 验证：实测 car 4232 `MaxWotRpm=8852 (98.4%)` 但升挡中位 8435 → 钳制未生效 → **红区 93.7%，正常**。误以为「96.5% 死锁」是算错了分母。它真正起作用的地方是**断油定稿峰值门槛** `peakRpm >= MaxWotRpm × 0.99`（`TryFinalizeCutLocked`），正常升挡 8435 够不到 → 红区没事但断油学不到
 - 状态：active
-- 最后复核：2026-12-01
+- 最后复核：2026-12-18
 
 ## 升挡样本池 = 全局最近 10 次，不分档位
 
@@ -34,10 +34,10 @@
 
 - 触发：改 `GetRedlineRatio`
 - 错误做法：用升挡中位数当红区
-- 正确做法：学到断油就用 `Max − (Max−断油) × k`（断油/Max < 0.88 用 k=1.9，否则 1.7）；学不到才用最近 3 条升挡中位数；都没有用 0.90；夹 0.50~0.98
+- 正确做法：断油点是否采用走 `ResolveCut` 仲裁 —— 可信断油 / 暂定高比例断油用 `Max − (Max−断油) × k`（断油/Max < 0.88 用 k=1.9，否则 1.7），升挡中位只在低于断油点时作下限护栏；暂定低比例（<0.88）不采用断油点，回退升挡中位 → MaxWot → 0.90；学不到断油才用最近 3 条升挡中位数；夹 0.50~0.98
 - 验证：玩家照换挡提示（断油×0.98）换挡，升挡样本天然挤在断油下方，拿它当红区会让红区随驾驶习惯逐步变窄、第 4 颗换挡灯在断油前永不亮。实测 4221 升挡点首末差 +425 转，红区从 86.8% 一路爬到 92.4%，而断油公式稳在 90.0%
 - 状态：active
-- 最后复核：2026-12-01
+- 最后复核：2026-12-18
 
 ## GetRedlineRatio 的契约是「占 maxRpm」，不是「占表盘量程」
 
@@ -52,19 +52,19 @@
 
 - 触发：读存量学习数据
 - 错误做法：直接信 `profile.CutRpm`
-- 正确做法：`GetCutRpmInfo` 把 ≥99% Max 的值视为「没学到」，回落升挡中位数
+- 正确做法：`TryReadCutRpm` 过滤掉 ≥99% Max 的值（`ResolveCut` 再按可信分级决定是否采用），回落升挡中位数
 - 验证：存量脏值（car 1124 = 7960 = 99.5% max）套公式会得到 98% 的报废红区
 - 状态：active
-- 最后复核：2026-12-01
+- 最后复核：2026-12-18
 
 ## HasLearnedCut 必须与 GetCutInfo 共用同一套判定
 
 - 触发：新增任何「有没有学到断油」的查询
 - 错误做法：各自读 `profile` 字段；或直接写 `profile.CutRpm > 0`
-- 正确做法：`HasLearnedCut` 直接返回 `GetCutRpmInfo(packet).Learned`，所有查询走同一处
+- 正确做法：`HasLearnedCut` 直接返回 `ResolveCut(packet).CutAdopted`，所有查询（`GetRedlineRatio` / `GetCutInfo` / `GetShiftHintRatios` / `HasLearnedCut`）走同一处
 - 验证：旧实现漏了饱和过滤，对 7960 那种脏值 `HasLearnedCut` 说「学到了」而 `GetCutInfo` 说「没学到」，同一问题两个公开 API 给出相反答案。过滤条件一分散就会漏（当时采样侧和读取侧各有一道 0.99，而第三处没有）。`tools/selftest` 有两条用例从正反两个方向钉住
 - 状态：automated
-- 最后复核：2026-12-01
+- 最后复核：2026-12-18
 
 ## 断油滑移闸覆盖全档位，且 1 档额外收紧
 
@@ -79,25 +79,25 @@
 
 - 触发：排查「某车红区永远偏高/学不回来」
 - 错误做法：以为是「老数据太多」
-- 正确做法：先算两个门槛 —— 饱和过滤 `rpm >= maxRpm×0.99` 与候选门槛 `windowMax >= MaxWotRpm×0.99`。**相等就是死锁**。出口：设置页「清空自学习数据」（`ShiftPointLearner.ClearAll()`）或直接删 json
+- 正确做法：先算两个门槛 —— 饱和过滤 `rpm >= maxRpm×0.99` 与定稿峰值门槛 `peakRpm >= MaxWotRpm×0.99`（`TryFinalizeCutLocked`）。**相等就是死锁**。出口：设置页「清空自学习数据」（`ShiftPointLearner.ClearAll()`）或直接删 json
 - 验证：`MaxWotRpm` 被顶到 98.6% 后，自动挡（正常 8430 就升挡）的新样本 100% 被拒，红区冻在 96.5% 回不到 91.1%，且 `MaxWotRpm` 只增不减、落盘不可逆。坏档案只有 1 条 CutValues 即可复现
 - 状态：active
-- 最后复核：2026-12-01
+- 最后复核：2026-12-18
 
 ## 清空自学习数据会把 MaxWotRpm 一起清掉
 
 - 触发：清档后发现 `MaxWotRpm` 仍然很高，怀疑清得不干净
 - 错误做法：去查清档逻辑
-- 正确做法：`ClearAll()`（`ShiftPointLearner.cs` 约 L865）是**完整清空**，不止 `_profiles` —— 还要清 `_activeKey` / `_activeCarIdentity` / `_activeRpmIdentity` / `_cutWindow` / `_maxRpmWindow` / `_stableMaxRpm` / `_lastMaxRpmSampleTick` / `_lastMaxRpmLogTick` / `_peakGear` / `_gearPeakRpm` / `_lastGear`。**量程必须一起清**：档案键含 `EngineMaxRpm`，只清 profiles 会让键继续钉在旧量程（实测 `4120|3|700|11000|2|6`），新学到的 8250 一除就成 74.91%
+- 正确做法：`ClearAll()` 是**完整清空**，不止 `_profiles` —— 还要清 `_activeKey` / `_activeCarIdentity` / `_activeRpmIdentity` / `_cutRunRecorded` / `_maxRpmWindow` / `_stableMaxRpm` / `_lastMaxRpmSampleTick` / `_lastMaxRpmLogTick` / `_peakGear` / `_gearPeakRpm` / `_lastGear`，并调 `ResetCutStateLocked(int.MinValue)` 清回落与降档保护状态。**量程必须一起清**：档案键含 `EngineMaxRpm`，只清 profiles 会让键继续钉在旧量程（实测 `4120|3|700|11000|2|6`），新学到的 8250 一除就成 74.91%
 - 验证：清空后 `data/shift-learning.json` 必须是 `{}`；对照模拟 S1/S6 从 **74.91% → 91.56%**。两处都对却仍「很高」，才是清档之后重新学脏的，转去查采样闸门
 - 状态：active
-- 最后复核：2026-12-11
+- 最后复核：2026-12-18
 
 ## 车没在走时什么都不许记（原地轰油门不是样本）
 
 - 触发：车库 / 停车状态踩油门顶限速器，或原地拨档；用户报「明明定死过，为什么又复现了」
 - 错误做法：以为能靠 `IsRaceOn` 区分车库与停车 —— **车库也是 1**，分不出来。于是原地轰出来的断油与升挡被当真样本（模拟实测学到断油 8560、升挡中位 8490 / 94.33%）
-- 正确做法：只用速度闸 `bool moving = packet.SpeedKmh >= MaxRpmSpeedGateKmh`（3 km/h）。不 moving 时：不建档案、不记 `MaxGearSeen`、不跑 `ObserveCut` / `ObserveUpshift`、清空 `_cutWindow`、把 `_gearPeakRpm` 归零；**保留**帧状态（`_lastGear` / `_lastThrottle`）与键的只读更新
+- 正确做法：只用速度闸 `bool moving = packet.SpeedKmh >= MaxRpmSpeedGateKmh`（3 km/h）。不 moving 时：不建档案、不记 `MaxGearSeen`、不跑 `ObserveCut` / `ObserveUpshift`、调 `ResetCutStateLocked(int.MinValue)` 清回落状态（含降档保护）、把 `_gearPeakRpm` 归零；**保留**帧状态（`_lastGear` / `_lastThrottle`）与键的只读更新
 - 验证：`tools/selftest` 的 `StationaryRevvingRecordsNothing`（按真实时间喂约 50 秒）断言断油「未学到」、`MaxWotRpm`=0、升挡中位「无」、`MaxGearSeen`=0、落盘 `{}`；把 `MaxRpmSpeedGateKmh` 改成 0 时 4 条断言全红
 - 状态：automated
 - 最后复核：2026-12-11
@@ -140,7 +140,7 @@
 - 状态：active
 - 最后复核：2026-12-02
 
-## 别拿升挡中位数去比断油候选门槛
+## 别拿升挡中位数去比断油定稿门槛
 
 - 触发：判断「某车断油能不能学到」
 - 错误做法：用升挡中位数（如 8450）去比 `MaxWotRpm × 0.99`（如 9086），得出「够不到」
@@ -148,3 +148,12 @@
 - 验证：2026-12-02 我按升挡 8450 < 9086 判定「学不到」，而实际 `CutRpm=9161.38` 早已学到且未被 0.99 饱和过滤挡掉 —— 这是本条与「MaxWotRpm 偏高不等于红区坏掉」相通的误判
 - 状态：active
 - 最后复核：2026-12-02
+
+## 断油判定是回落签名状态机（2026-12-18 起）
+
+- 触发：改 `ObserveCut` / `TryFinalizeCutLocked` / `SubmitCutLocked`
+- 错误做法：恢复旧 20 帧窗口、V 形触碰链或候选二次确认；或整段重写 `ObserveCut` 时不逐条核对旧闸门
+- 正确做法：资格帧峰值 → 回落 ≥1 幅度（`Math.Round(maxRpm) < 7500` 用 45，否则 100）触发 → 回升 ≥1 幅度 / 升挡帧 / 触发后 500ms 超时定稿，写入峰值 − 40，单次命中直接写入；触发帧深掉 >3×幅度、车速骤降 >2 km/h、车速上涨超限（≤3 档 5 km/h / 其余 1.5 km/h，相对峰值帧）整段作废；降档保护到下一次升挡（不更新 MaxWotRpm / 不产证据 / 不记 `_gearPeakRpm`），结束保护的那次升挡帧不记升挡样本（`_justEndedDownshiftHold`）；`TryFinalizeCutLocked` 保留 `cut < max×0.75` 防御下限
+- 验证：`tools/selftest` 的回落/降档/车速容差用例；2026-12-18 全套 87 通过 / 0 失败
+- 状态：automated
+- 最后复核：2026-12-18

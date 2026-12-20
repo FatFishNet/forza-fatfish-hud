@@ -12,8 +12,6 @@ public sealed class HudLayoutProfile
 
     public HudModuleLayout AltezzaLayout { get; set; } = HudLayoutDefaults.AltezzaDefault();
 
-    public HudModuleLayout EsLayout { get; set; } = HudLayoutDefaults.EsDefault();
-
     public HudModuleLayout RingLayout { get; set; } = HudLayoutDefaults.RingDefault();
 
     public HudModuleLayout DriftChainLayout { get; set; } = HudLayoutDefaults.DriftChainDefault();
@@ -37,4 +35,7 @@ public sealed class HudLayoutProfile
     public HudModuleLayout PerfLayout { get; set; } = HudLayoutDefaults.PerfDefault();
 
     public HudModuleLayout ShiftHintRgb3Layout { get; set; } = HudLayoutDefaults.ShiftHintRgb3Default();
+
+    /// <summary>按键可视化布局（740×254 基准，横向键位条）。</summary>
+    public HudModuleLayout KeyVizLayout { get; set; } = HudLayoutDefaults.KeyVizDefault();
 }

@@ -29,7 +29,7 @@ internal static class VerifyScenarios
         TelemetryFields Fields,
         TelemetryFields? Warmup = null);
 
-    public static List<VerifyScenario> For(string style)
+    public static List<VerifyScenario> For(string style, bool keyviz = false)
     {
         List<VerifyScenario> common =
         [
@@ -112,7 +112,6 @@ internal static class VerifyScenarios
         {
             case "ring":
             case "driftchain":
-            case "es":
             case "neon":
             case "rally":
             case "touge":
@@ -222,6 +221,28 @@ internal static class VerifyScenarios
                 break;
         }
 
+        if (keyviz)
+        {
+            // 按键可视化：遥测驱动的 5 个键（离合 / 手刹 / 油门 / 刹车 / 转向）全亮，
+            // 覆盖「按下态」的发光描边；升 / 降档两格走物理键，verify 不伪造键盘输入。
+            common.Add(new("keyviz-pressed", "按键可视化：离合/手刹/油门/刹车/右转全亮", TelemetryFields.Default with
+            {
+                Throttle = 255,
+                Brake = 255,
+                Clutch = 255,
+                HandBrake = 255,
+                Steer = 127,
+            }));
+            common.Add(new("keyviz-steer-left", "按键可视化：左转灯亮（Steer = −127）", TelemetryFields.Default with
+            {
+                Throttle = 255,
+                Brake = 0,
+                Clutch = 0,
+                HandBrake = 0,
+                Steer = unchecked((byte)-127),
+            }));
+        }
+
         return common;
     }
 
@@ -232,7 +253,7 @@ internal static class VerifyScenarios
     /// ① 值必须落在表盘量程内。Nfs19Scene 的 <c>value = bar / 2.0</c> 再乘 120°，
     ///    取 −3 bar 会得到 −180°，而满压 +3 bar 是 +180° —— 同一个旋转，
     ///    两用例画出逐字节相同的图，等于没测。
-    /// ② es / shifttree / ring / driftchain / festival 根本不渲染增压，
+    /// ② shifttree / ring / driftchain / festival 根本不渲染增压，
     ///    给它们发真空值不会改变任何像素，只会多存一张和 cruise 相同的图。
     /// </para>
     /// </summary>

@@ -116,10 +116,10 @@ internal sealed class SnapshotOptions
     {
         Console.WriteLine(
             """
-            用法： snapshot --style <altezza|nfs19|es|ring|driftchain|neon|rally|touge> -o <输出.png> [参数]
+            用法： snapshot --style <altezza|nfs19|ring|driftchain|neon|rally|touge|timeattack|gridarray> -o <输出.png> [参数]
 
             必填
-              --style <名>        仪表样式：altezza / nfs19 / es / ring / driftchain / neon / rally / touge
+              --style <名>        仪表样式：altezza / nfs19 / ring / driftchain / neon / rally / touge / timeattack / gridarray
               -o, --output <路径> 输出 PNG 路径
 
             画布
@@ -155,9 +155,6 @@ internal sealed class SnapshotOptions
 
               # 咬地鲨，负压（进气真空）
               snapshot --style altezza --boost -0.4 -o vacuum.png
-
-              # ES 数字转速盘，1:1 出图（基准 500×500）
-              snapshot --style es --width 500 --height 500 -o es.png
 
               # 极简弧环 / 漂移锁链，1:1 出图（基准 312×330 / 304×289）
               snapshot --style ring --width 312 --height 330 -o ring.png

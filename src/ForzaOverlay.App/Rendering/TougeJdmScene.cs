@@ -19,7 +19,7 @@ namespace ForzaOverlay.App.Rendering;
 /// 内部坐标仍是原型原值，靠 <see cref="ShiftX"/> / <see cref="ShiftY"/> 平移吸收。
 /// </para>
 /// <para>
-/// 角度制跟咬地鲨 / ES / 极简弧环 / Rally King 同系（SVG 制）：<c>0° = 正右</c>、
+    /// 角度制跟咬地鲨 / 极简弧环 / Rally King 同系（SVG 制）：<c>0° = 正右</c>、
 /// y 轴向下、<see cref="PointOn"/> 用 <c>cos/sin</c>。不要和仿NFS19 / SHIFT TREE 的
 /// 「0° 正上、sin/-cos」混用 —— 混了整条弧会转偏，编译却零错误。
 /// </para>

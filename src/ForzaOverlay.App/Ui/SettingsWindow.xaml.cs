@@ -60,6 +60,9 @@ public partial class SettingsWindow : Window
     private AppSettings _settings;
     private bool _loading = true;
 
+    private bool _capturingKeyVizKey;
+    private bool _capturingKeyVizUpKey;
+
     public SettingsWindow()
     {
         InitializeComponent();
@@ -67,6 +70,7 @@ public partial class SettingsWindow : Window
         _settings = SettingsStore.Load();
 
         IpBox.Text = _settings.TelemetryIp;
+        UpdateProxyBox.Text = _settings.UpdateProxyPrefix;
         PortBox.Text = FormatPort(_settings.TelemetryPort);
 
         AspectCombo.ItemsSource = HudLayoutDefaults.AspectNames;
@@ -86,6 +90,20 @@ public partial class SettingsWindow : Window
         ShiftHintCombo.ItemsSource = new[] { "关闭", "4灯提示" };
         ShiftHintCombo.SelectedIndex = _settings.ShiftHintStyle == HudShiftHintStyle.Rgb3 ? 1 : 0;
         UpdateShiftHintAvailability();
+        KeyVizCombo.ItemsSource = new[] { "霓虹", "暖灰", "浅粉", "浅杏", "奶龙", "大肥鱼", "复古灰白" };
+        KeyVizCombo.SelectedIndex = _settings.KeyVizStyle switch
+        {
+            HudKeyVizStyle.WarmGray => 1,
+            HudKeyVizStyle.Rose => 2,
+            HudKeyVizStyle.Apricot => 3,
+            HudKeyVizStyle.Nailong => 4,
+            HudKeyVizStyle.BigFish => 5,
+            HudKeyVizStyle.Retro => 6,
+            _ => 0,
+        };
+        KeyVizSwitch.IsChecked = _settings.ShowKeyVizPanel;
+        UpdateKeyVizKeyTexts();
+        UpdateKeyVizOptionsVisibility();
         UpdateInstrumentStyleRowVisibility();
         AppServices.PrivilegeStateChanged += OnPrivilegeStateChanged;
         UpdatePrivilegeBanner();
@@ -491,6 +509,125 @@ public partial class SettingsWindow : Window
         ShiftHintCombo.Opacity = enabled ? 1.0 : 0.45;
     }
 
+    private void KeyVizSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        _settings.ShowKeyVizPanel = KeyVizSwitch.IsChecked == true;
+        UpdateKeyVizOptionsVisibility();
+        ShowInlineHint(KeyVizHint);
+        Commit();
+    }
+
+    private void KeyVizCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || KeyVizCombo.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        _settings.KeyVizStyle = KeyVizCombo.SelectedIndex switch
+        {
+            1 => HudKeyVizStyle.WarmGray,
+            2 => HudKeyVizStyle.Rose,
+            3 => HudKeyVizStyle.Apricot,
+            4 => HudKeyVizStyle.Nailong,
+            5 => HudKeyVizStyle.BigFish,
+            6 => HudKeyVizStyle.Retro,
+            _ => HudKeyVizStyle.Neon,
+        };
+        ShowInlineHint(KeyVizHint);
+        Commit();
+    }
+
+    private void UpdateKeyVizOptionsVisibility()
+    {
+        KeyVizOptions.Visibility = _settings.ShowKeyVizPanel ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateKeyVizKeyTexts()
+    {
+        KeyVizUpButton.Content = FormatVirtualKey(_settings.KeyVizUpKey);
+        KeyVizDownButton.Content = FormatVirtualKey(_settings.KeyVizDownKey);
+    }
+
+    private static string FormatVirtualKey(int virtualKey)
+    {
+        if (virtualKey <= 0)
+        {
+            return "未绑定";
+        }
+
+        Key key = KeyInterop.KeyFromVirtualKey(virtualKey);
+        return key == Key.None ? "未绑定" : key.ToString();
+    }
+
+    private void KeyVizUpButton_Click(object sender, RoutedEventArgs e)
+    {
+        BeginKeyVizKeyCapture(isUpKey: true);
+    }
+
+    private void KeyVizDownButton_Click(object sender, RoutedEventArgs e)
+    {
+        BeginKeyVizKeyCapture(isUpKey: false);
+    }
+
+    private void BeginKeyVizKeyCapture(bool isUpKey)
+    {
+        _capturingKeyVizKey = true;
+        _capturingKeyVizUpKey = isUpKey;
+        Button button = isUpKey ? KeyVizUpButton : KeyVizDownButton;
+        button.Content = "按任意键…";
+        PreviewKeyDown -= KeyVizCapture_PreviewKeyDown;
+        PreviewKeyDown += KeyVizCapture_PreviewKeyDown;
+        button.Focus();
+        Keyboard.Focus(button);
+    }
+
+    private void KeyVizCapture_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_capturingKeyVizKey)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        bool isUpKey = _capturingKeyVizUpKey;
+        _capturingKeyVizKey = false;
+        PreviewKeyDown -= KeyVizCapture_PreviewKeyDown;
+
+        Key pressed = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (pressed == Key.Escape)
+        {
+            UpdateKeyVizKeyTexts();
+            return;
+        }
+
+        int virtualKey = KeyInterop.VirtualKeyFromKey(pressed);
+        if (virtualKey is <= 0 or > 255)
+        {
+            UpdateKeyVizKeyTexts();
+            return;
+        }
+
+        if (isUpKey)
+        {
+            _settings.KeyVizUpKey = virtualKey;
+            ShowInlineHint(KeyVizUpHint);
+        }
+        else
+        {
+            _settings.KeyVizDownKey = virtualKey;
+            ShowInlineHint(KeyVizDownHint);
+        }
+
+        UpdateKeyVizKeyTexts();
+        Commit();
+    }
+
     private void InstrumentStyleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || InstrumentStyleCombo.SelectedIndex < 0)
@@ -820,6 +957,7 @@ public partial class SettingsWindow : Window
     private void RestoreEndpointText()
     {
         IpBox.Text = _settings.TelemetryIp;
+        UpdateProxyBox.Text = _settings.UpdateProxyPrefix;
         PortBox.Text = FormatPort(_settings.TelemetryPort);
     }
 
@@ -1140,7 +1278,7 @@ public partial class SettingsWindow : Window
     {
         if (!_updateChecked)
         {
-            UpdateInfo? info = await UpdateService.CheckAsync();
+            UpdateInfo? info = await UpdateService.CheckAsync(_settings.UpdateProxyPrefix);
             _updateChecked = true;
             _pendingUpdate = info is not null && UpdateService.IsNewer(info) ? info : null;
         }
@@ -1159,7 +1297,7 @@ public partial class SettingsWindow : Window
 
         if (manual)
         {
-            UpdateWindow window = new(_pendingUpdate)
+            UpdateWindow window = new(_pendingUpdate, _settings.UpdateProxyPrefix)
             {
                 Owner = this,
             };
@@ -1170,6 +1308,23 @@ public partial class SettingsWindow : Window
     private void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
     {
         CheckForUpdatesAsync(manual: true);
+    }
+
+    /// <summary>
+    /// 下载加速代理前缀：留空 = 只用 GitHub 直连；写法不合规会被归一化回默认值。
+    /// </summary>
+    private void UpdateProxyBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        string normalized = ForzaOverlay.Core.Update.DownloadSource.NormalizeProxyPrefix(UpdateProxyBox.Text);
+        UpdateProxyBox.Text = normalized;
+
+        if (string.Equals(_settings.UpdateProxyPrefix, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _settings.UpdateProxyPrefix = normalized;
+        Commit();
     }
 
     private void AboutGithubCopy_Click(object sender, RoutedEventArgs e)

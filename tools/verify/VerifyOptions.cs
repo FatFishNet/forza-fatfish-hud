@@ -24,6 +24,15 @@ internal sealed class VerifyOptions
     /// <summary>外观用例跑完后继续采样多少秒，用来观察资源趋势。</summary>
     public int HoldSeconds { get; private set; } = 60;
 
+    /// <summary>是否同时开启「按键可视化」模块（ShowKeyVizPanel）；默认关。</summary>
+    public bool KeyViz { get; private set; }
+
+    /// <summary>按键可视化样式：neon / nailong / bigfish / retro / warmgray / rose / apricot；默认 neon。</summary>
+    public string KeyVizStyle { get; private set; } = "neon";
+
+    /// <summary>HUD 刷新率档位：0 = 30 FPS、1 = 60 FPS、2 = 以游戏发包为准；默认 0（沿用旧配置）。</summary>
+    public int RefreshMode { get; private set; }
+
     public int SampleIntervalMs { get; private set; } = 1000;
 
     public bool ShowHelp { get; private set; }
@@ -39,7 +48,12 @@ internal sealed class VerifyOptions
     private static readonly string[] KnownStyles =
     [
         "classic", "festival", "ghost", "shifttree", "nfs19",
-        "altezza", "es", "ring", "driftchain", "neon", "rally", "touge", "timeattack", "gridarray",
+        "altezza", "ring", "driftchain", "neon", "rally", "touge", "timeattack", "gridarray",
+    ];
+
+    private static readonly string[] KnownKeyVizStyles =
+    [
+        "neon", "nailong", "bigfish", "retro", "warmgray", "rose", "apricot",
     ];
 
     public static VerifyOptions Parse(string[] args)
@@ -84,6 +98,19 @@ internal sealed class VerifyOptions
                     options.SampleIntervalMs = int.Parse(Next(args, ref i), CultureInfo.InvariantCulture);
                     break;
 
+                case "--keyviz":
+                    options.KeyViz = true;
+                    break;
+
+                case "--keyviz-style":
+                    options.KeyVizStyle = Next(args, ref i).ToLowerInvariant();
+                    options.KeyViz = true;
+                    break;
+
+                case "--refresh":
+                    options.RefreshMode = int.Parse(Next(args, ref i), CultureInfo.InvariantCulture);
+                    break;
+
                 default:
                     throw new ArgumentException($"未知参数：{args[i]}");
             }
@@ -94,6 +121,17 @@ internal sealed class VerifyOptions
         {
             throw new ArgumentException(
                 $"未知的仪表样式：{options.Style}（可用：{string.Join(" / ", KnownStyles)}）");
+        }
+
+        if (options.RefreshMode is < 0 or > 2)
+        {
+            throw new ArgumentException($"未知的刷新率档位：{options.RefreshMode}（可用：0 / 1 / 2）");
+        }
+
+        if (!KnownKeyVizStyles.Contains(options.KeyVizStyle, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                $"未知的按键可视化样式：{options.KeyVizStyle}（可用：{string.Join(" / ", KnownKeyVizStyles)}）");
         }
 
         return options;
@@ -116,17 +154,20 @@ internal sealed class VerifyOptions
 
         --exe <路径>       被测程序（默认取本工具目录下的 ForzaFatFishHUD.exe）
         --style <名>       仪表样式：classic / festival / shifttree / nfs19 /
-                           altezza / es / ring / driftchain / neon / rally / touge / timeattack / gridarray（默认 altezza）
+                           altezza / ring / driftchain / neon / rally / touge / timeattack / gridarray（默认 altezza）
         -o, --out-dir      输出目录（默认 temp/verify），截图与 report.md 都写在这里
         --port <端口>      遥测 UDP 端口（默认 23333）
         --warmup <毫秒>    启动后预热时间（默认 3000）
         --hold <秒>        外观用例之后的额外采样时长（默认 60）
         --sample-ms <毫秒> 采样间隔（默认 1000）
+        --keyviz           同时开启「按键可视化」模块（ShowKeyVizPanel=true）
+        --keyviz-style <名> 按键可视化样式：neon / nailong / bigfish / retro / warmgray / rose / apricot（默认 neon；隐含 --keyviz）
+        --refresh <档位>   HUD 刷新率：0 = 30 FPS / 1 = 60 FPS / 2 = 以游戏发包为准（默认 0）
         -h, --help         显示本帮助
 
         示例：
           verify --exe src\ForzaOverlay.App\bin\Debug\net8.0-windows\ForzaFatFishHUD.exe --style ring
-          verify --style es --hold 180 -o temp\verify-es
+          verify --style ring --hold 180 -o temp\verify-ring
 
         说明：
           本工具会伪造一个标题含 Forza Horizon 的窗口让 HUD 显示，不需要真游戏。

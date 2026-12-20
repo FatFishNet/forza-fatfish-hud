@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "ForzaOverlay",
-  "snapshotAt": "2026-12-11T06:18:03+08:00",
+  "snapshotAt": "2026-12-20T17:13:03+08:00",
   "trackedRoots": [
     "src/",
     "app-dist-template/",
@@ -16,11 +16,11 @@
     "*.log",
     "docs/"
   ],
-  "fileCount": 243,
+  "fileCount": 264,
   "files": [
     {
       "path": ".editorconfig",
-      "lines": 32,
+      "lines": 0,
       "bytes": 913,
       "sha256": "f5a2593c35ae773a69688032b98fe003511686eb61546a14f4656c15bccb9c6f"
     },
@@ -39,26 +39,26 @@
     {
       "path": "AGENTS.md",
       "lines": 95,
-      "bytes": 7105,
-      "sha256": "f6158aad9799d6f8ab851add989a95fc72c2b8a8e6583bac3ebdfb7bc049e780"
+      "bytes": 7116,
+      "sha256": "8c48a6b654760f8db6da088c16dbfbb78531d13b20d3feea5b71c4a74cd196a2"
     },
     {
       "path": "app-dist-template/config/\u914d\u7f6e\u6587\u4ef6\u8bf4\u660e.txt",
-      "lines": 49,
-      "bytes": 2675,
-      "sha256": "87d1ef31a95521966fda5c3f9bf5f956e71d8e5884d3d7c62b338bfa60690998"
+      "lines": 57,
+      "bytes": 3259,
+      "sha256": "4b283ec6fb15b0c51eb7fd25bdecd8523300be92b24f78fe4c70bc47582a233d"
     },
     {
       "path": "app-dist-template/docs/\u5e38\u89c1\u95ee\u9898.txt",
-      "lines": 43,
-      "bytes": 1481,
-      "sha256": "ceff240ed5526752f99aef638b81ca8a5f5b1400fcdb290ad61361940eb39cee"
+      "lines": 47,
+      "bytes": 1649,
+      "sha256": "c18a209c6c98332597c81a1ce84773e0cd5f63b1bf62d14d8330145ad8181940"
     },
     {
       "path": "app-dist-template/docs/\u4f7f\u7528\u8bf4\u660e.txt",
-      "lines": 73,
-      "bytes": 3318,
-      "sha256": "a99cd352ffd765b5e8f8274b03d2136e941817dc171c38a4095cea005d1ae7bd"
+      "lines": 81,
+      "bytes": 3778,
+      "sha256": "333b4ad1f8f4bb024ccaa1b2995aaba270ebcefdc272fba3d65dbefd3d52d8ed"
     },
     {
       "path": "app-dist-template/tools/\u6a21\u62df\u53d1\u9001\u9065\u6d4b\u6570\u636e.ps1",
@@ -98,9 +98,9 @@
     },
     {
       "path": "README.md",
-      "lines": 241,
-      "bytes": 15079,
-      "sha256": "0c640906f7f4e6b47b8f3bc4ad66b8be0443d1a863a419c8473e537bd43e84a2"
+      "lines": 271,
+      "bytes": 17385,
+      "sha256": "5056eba6443e2586829bde60baf0967a621aabac717d2ed8b25c0f2cac20a37e"
     },
     {
       "path": "src/ForzaOverlay.App/app.manifest",
@@ -151,6 +151,54 @@
       "sha256": "699634c5ce35d611de36d9c8b5918d3ca9b2d93d1004b627eb13fd0f27917b62"
     },
     {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/arrow-down.png",
+      "lines": 0,
+      "bytes": 69353,
+      "sha256": "ff45e35a3f9b00f453610bf18cf65b90906031df17eb36c6068523d679d5e478"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/arrow-left.png",
+      "lines": 0,
+      "bytes": 71231,
+      "sha256": "5bdf1111c0b8e1dac45d2b364506874fc1a2797aa0c165dc2f7696d7b9c903c0"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/arrow-right.png",
+      "lines": 0,
+      "bytes": 71483,
+      "sha256": "eccbe55dce9ada40b2244b3f6d285e1cd3fdd47f18f7c6cc7593a8554870f6e3"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/arrow-up.png",
+      "lines": 0,
+      "bytes": 72021,
+      "sha256": "c510857e17ab8603c1f112d3f42c713528550add6a1850cf9e2bd19fc52c0885"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/clutch.png",
+      "lines": 0,
+      "bytes": 57138,
+      "sha256": "e83376124b73689aacee643659e68f431537bf3e7e9e581f648e3503eb929173"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/down.png",
+      "lines": 0,
+      "bytes": 75627,
+      "sha256": "7673942968a8fce8e50c6f97e2ea53e6c17477cac9e758c9e0d63b0f3b07d11e"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/handbrake.png",
+      "lines": 0,
+      "bytes": 68717,
+      "sha256": "7ebe3bf46bf85a3f835bb0cf84590e73db6769c313b983acbe501e65a48fc5d6"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Assets/Images/KeyViz/BigFish/up.png",
+      "lines": 0,
+      "bytes": 72958,
+      "sha256": "a1f5ef9ebb8dc94b31652a5cfc8bbf2cebcc8739c726def757bb78a6ed77890c"
+    },
+    {
       "path": "src/ForzaOverlay.App/Assets/Images/whale-maid-full.jpg",
       "lines": 0,
       "bytes": 79545,
@@ -170,9 +218,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/ForzaOverlay.App.csproj",
-      "lines": 53,
-      "bytes": 2535,
-      "sha256": "e60154c4713309803940dc5dfe218290e3857cad4e151452ab29f8cda47ff805"
+      "lines": 54,
+      "bytes": 2631,
+      "sha256": "5099982a424a10159eec4f8cd7df9b3ed4a3ae37ee2d4ba64e4ad509c3e10592"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/AltezzaGlyphCache.cs",
@@ -195,14 +243,8 @@
     {
       "path": "src/ForzaOverlay.App/Rendering/DriftChainScene.cs",
       "lines": 1056,
-      "bytes": 42780,
-      "sha256": "702ef23004ba397382752da938089fb152bea59358b0a6ffb9e60550975d2bb0"
-    },
-    {
-      "path": "src/ForzaOverlay.App/Rendering/EsScene.cs",
-      "lines": 1161,
-      "bytes": 48793,
-      "sha256": "5bc7fc5d2c4f7158cdbaa190df1789661310dcc422ac7f2c66727822c10a43ca"
+      "bytes": 42773,
+      "sha256": "0ab4fa0a8db485da735e11f4bfe2b05480cb715b147c4cf58ddfaec4e3a94449"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/GhostPanel.cs",
@@ -224,15 +266,51 @@
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/HudScene.cs",
-      "lines": 1234,
-      "bytes": 51421,
-      "sha256": "7b115ec8f7d4d6677659e47ef01bbd70a4651c500d689e50742beb2933c62465"
+      "lines": 1348,
+      "bytes": 56314,
+      "sha256": "0f7b4da533bdb961f62456f2425f4e503bbf9739f0a387b337fd1c382750c8fd"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/HudShared.cs",
       "lines": 575,
       "bytes": 20419,
       "sha256": "d4464279481785ec118bff72a05a4d3c07900b49874d7441151024e1a3986b37"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/KeyVizBigFishScene.cs",
+      "lines": 320,
+      "bytes": 10508,
+      "sha256": "3ad0d2ce72f887d66a46a13c7fffb43f71f4128b350bad1385f9e09d94266bab"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/KeyVizNailongScene.cs",
+      "lines": 439,
+      "bytes": 15931,
+      "sha256": "40a5197436c2deeaa619ac39b2be3077b9d2a80801b341e7fbf310aabe0d8148"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/KeyVizNeonPalette.cs",
+      "lines": 67,
+      "bytes": 2989,
+      "sha256": "105a28d8fa19381383015741e6042b083e7c8c1fa2f03672f2b51de204eb5cd3"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/KeyVizNeonScene.cs",
+      "lines": 311,
+      "bytes": 11631,
+      "sha256": "d632958b20edb0f574dea1edafa06abe13e2af9e7f0304cd48a8b660ff81367b"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/KeyVizRetroScene.cs",
+      "lines": 289,
+      "bytes": 9379,
+      "sha256": "8d21f23c02d4df585a485d9efa5957f74258322be2192029260dce169899f53b"
+    },
+    {
+      "path": "src/ForzaOverlay.App/Rendering/KeyVizShared.cs",
+      "lines": 75,
+      "bytes": 2461,
+      "sha256": "07315bc5211afae7c6620d63e667855aa65fb92c973e2589b73f2193b894dc11"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/Nfs19GlyphCache.cs",
@@ -243,20 +321,20 @@
     {
       "path": "src/ForzaOverlay.App/Rendering/Nfs19Scene.cs",
       "lines": 1681,
-      "bytes": 70616,
-      "sha256": "8e84613bafb58fb1d0f3c12035fb11dac2c982a2ffc4d421d5932d76534b0d04"
+      "bytes": 70584,
+      "sha256": "d007247ceb1f8ee12bfe94b14fad7652ebfa29e33c99127330a68649121be204"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/RallyKingScene.cs",
       "lines": 914,
-      "bytes": 41352,
-      "sha256": "d4b7fac5b381b78b8baf93a1c24dcc1935c8ae14a39eca7c1fa010bed0303fe3"
+      "bytes": 41351,
+      "sha256": "ec976eaa85b25585af95aa4c4e39516a8550ad588dd9f856b7e4589babe9727c"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/RingScene.cs",
       "lines": 869,
-      "bytes": 34841,
-      "sha256": "3710873e519a0c9fe5835bb815f4418626a344dcb6927fe69e1a01265a894fc7"
+      "bytes": 34832,
+      "sha256": "beeca18c674fda660531cb3e70dbddf6037926a06b48a03b393d4fed4c22fff8"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/ShiftTreePanel.cs",
@@ -273,14 +351,14 @@
     {
       "path": "src/ForzaOverlay.App/Rendering/TokyoNeonScene.cs",
       "lines": 943,
-      "bytes": 41471,
-      "sha256": "8cf35d626192871376c22112ce78a3dd418cb726f7726cdae07e4a09cfc29de2"
+      "bytes": 41470,
+      "sha256": "566b8685ba52857fddf8cf87fb8d7aa1b163b3445d0b02e1e3abc5d6552c4675"
     },
     {
       "path": "src/ForzaOverlay.App/Rendering/TougeJdmScene.cs",
       "lines": 961,
-      "bytes": 42625,
-      "sha256": "71a6d090e8dc2ab565565480591272922f28e2e8c88ddfceecd0da9ed30dc90a"
+      "bytes": 42624,
+      "sha256": "b412a0a2d5e0c451987fa9ae7fd61a9e70208719b9a9bee305666892b25d07aa"
     },
     {
       "path": "src/ForzaOverlay.App/Services/AppServices.cs",
@@ -338,9 +416,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Services/UpdateService.cs",
-      "lines": 160,
-      "bytes": 5691,
-      "sha256": "3eaf1e55e92de568d76cd97edb312d568b163bb35513d31c1a6b58758260c506"
+      "lines": 469,
+      "bytes": 17301,
+      "sha256": "098268598e058db90ea83f0d09b11495fca7b9ef703857e536233ef13fb38de8"
     },
     {
       "path": "src/ForzaOverlay.App/Ui/ConfirmWindow.xaml",
@@ -368,9 +446,9 @@
     },
     {
       "path": "src/ForzaOverlay.App/Ui/HudModuleCatalog.cs",
-      "lines": 222,
-      "bytes": 10183,
-      "sha256": "3ad8ac08131e927d6983fe558919f4e8982e8e601a9cebb5ddc65467185d3de6"
+      "lines": 221,
+      "bytes": 10099,
+      "sha256": "e14bd67f070cb8c82fb97dec3ba6e653422e958efa1731bbb2e66b06c947cf5a"
     },
     {
       "path": "src/ForzaOverlay.App/Ui/RpmColorScale.cs",
@@ -380,15 +458,15 @@
     },
     {
       "path": "src/ForzaOverlay.App/Ui/SettingsWindow.xaml",
-      "lines": 1345,
-      "bytes": 90726,
-      "sha256": "23c36f5ca685497588cb82e8ea79695dba88699ca8ac37263782242859c5f289"
+      "lines": 1415,
+      "bytes": 96720,
+      "sha256": "be8a834e7210278393489757918ff58cb2bc5cfa67dc069d3b68e00768d9fb73"
     },
     {
       "path": "src/ForzaOverlay.App/Ui/SettingsWindow.xaml.cs",
-      "lines": 1290,
-      "bytes": 40295,
-      "sha256": "9a96575dea3ba49d99cc115229a23ca013b650e65f1023afa654d6aa8554a97a"
+      "lines": 1445,
+      "bytes": 45016,
+      "sha256": "90a36ce95169b7b9ef2c8836ef273b23fd7c3ab9b1d12183d1266cd5981b6e68"
     },
     {
       "path": "src/ForzaOverlay.App/Ui/UpdateWindow.xaml",
@@ -398,15 +476,15 @@
     },
     {
       "path": "src/ForzaOverlay.App/Ui/UpdateWindow.xaml.cs",
-      "lines": 63,
-      "bytes": 2341,
-      "sha256": "00f90641ada4f3cbff11326175e298916b895567310f79674529ae297fe98f2c"
+      "lines": 68,
+      "bytes": 2673,
+      "sha256": "1f3937671baefd8900a0e7f7037b12b274006129837fa981e5c79de7b103f55d"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/AppSettings.cs",
-      "lines": 84,
-      "bytes": 2949,
-      "sha256": "a22066d5bafa05a11cb130510c0bbb95c4e2cce19f68093eca79cc8378455214"
+      "lines": 102,
+      "bytes": 3921,
+      "sha256": "c0f82a36f4433c0b21d35f0350eb4a2ab5e746249c6dd4dfd1e453cf7c80f4e3"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/AtomicFileWriter.cs",
@@ -416,21 +494,27 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudInstrumentStyle.cs",
-      "lines": 48,
-      "bytes": 1725,
-      "sha256": "217e7f30d84b21bbcd8bb79ab2d9c607a9c94cfa71961d1c356aa6f9f2a9ae09"
+      "lines": 47,
+      "bytes": 1759,
+      "sha256": "01b215aa752dfc302e05e2655bfb4fe11dc349402ac6b005dbe3244665500596"
+    },
+    {
+      "path": "src/ForzaOverlay.Core/Configuration/HudKeyVizStyle.cs",
+      "lines": 18,
+      "bytes": 595,
+      "sha256": "0d09a56b17cb47b80dba53c8c90136bee56c23a74f548351dcbc3cf8478def0d"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudLayoutDefaults.cs",
-      "lines": 278,
-      "bytes": 12300,
-      "sha256": "0d1c2237ad62146bc2cacec2fa034bc456f69d0b074612df55c648600a2567a5"
+      "lines": 286,
+      "bytes": 12533,
+      "sha256": "daaa6e0b920a48cfa9581de9ab0ba0ef58c03d0523768fc103fb3bceab44f65f"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudLayoutProfile.cs",
-      "lines": 40,
-      "bytes": 1918,
-      "sha256": "287c4a31cd1b332f241c03cfb1ed954927f97056195689f899ca0493887fba5a"
+      "lines": 41,
+      "bytes": 2017,
+      "sha256": "54d7b98a63fb99b2f5df6e719eff3ad7925fc8949b20ce0a40fcee6911bf6d59"
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/HudModuleLayout.cs",
@@ -446,9 +530,9 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Configuration/SettingsStore.cs",
-      "lines": 188,
-      "bytes": 7797,
-      "sha256": "d29cbf5168e538a36b0543f974b2719ce1785b0c65674d4bfec1865f7ea128b7"
+      "lines": 201,
+      "bytes": 8519,
+      "sha256": "a58dc0e0fe34529fb4f80c26e666f8c238f3ce309bd4cb276ca27d8fd5a8869d"
     },
     {
       "path": "src/ForzaOverlay.Core/Diagnostics/Diagnostics.cs",
@@ -470,9 +554,9 @@
     },
     {
       "path": "src/ForzaOverlay.Core/Learning/ShiftPointLearner.cs",
-      "lines": 1666,
-      "bytes": 73339,
-      "sha256": "a6f1c8f36afb4ce1301ebe5ba86ed1af581908d70b9f318d09ee5a15ca0872ce"
+      "lines": 1992,
+      "bytes": 88354,
+      "sha256": "3c2aa2ea2c3b3d55c5e4446b1caa88e27da0511a918547b0f1e55d650141e3a1"
     },
     {
       "path": "src/ForzaOverlay.Core/Monitoring/ForzaGameKind.cs",
@@ -515,6 +599,12 @@
       "lines": 27,
       "bytes": 671,
       "sha256": "91cae87b5f4ae92ccccde05eaeab4364c00eff447b3fb07316b23c9a70054c5a"
+    },
+    {
+      "path": "src/ForzaOverlay.Core/Update/DownloadSource.cs",
+      "lines": 106,
+      "bytes": 3593,
+      "sha256": "5c4858790f8d06a4be53fd43805d3bcff2a1e47e76ef97ef88d61884c5cb21a5"
     },
     {
       "path": "src/ForzaOverlay.Core/Visuals/TireVisualEvaluator.cs",
@@ -573,14 +663,14 @@
     {
       "path": "tools/judge.py",
       "lines": 496,
-      "bytes": 19393,
-      "sha256": "c838a2f28e633db5852528982689b80f51be7ddf5214316bbfab5a6538ab8eb5"
+      "bytes": 19412,
+      "sha256": "a40069fe1d716bcbd6648e8b4e19ff1a190b9adacf28bd74b23a87563f565adb"
     },
     {
       "path": "tools/layout_solve.py",
-      "lines": 303,
-      "bytes": 12722,
-      "sha256": "cf2cc7fa50aa66ca8bdcaf66e43815111daef73d41dfd95cfdcb591f6a5627fc"
+      "lines": 302,
+      "bytes": 12669,
+      "sha256": "cadf9b6aee1c7461d9e606e55d7b5317bf88063c6a03c6eeeeb9a2ddb1d35f5f"
     },
     {
       "path": "tools/measure.py",
@@ -596,9 +686,9 @@
     },
     {
       "path": "tools/README.md",
-      "lines": 693,
-      "bytes": 32628,
-      "sha256": "d65f83ed89babefbd230d56c5a86269e2bb4c65043394b1661e6aec88e37f432"
+      "lines": 707,
+      "bytes": 33830,
+      "sha256": "907d5dd31e9e6e73abf6f73e43c6d67a4540ab2c15fe17bd64884e980719f4d7"
     },
     {
       "path": "tools/render.py",
@@ -608,9 +698,9 @@
     },
     {
       "path": "tools/selftest/ConfigCompatTests.cs",
-      "lines": 516,
-      "bytes": 27276,
-      "sha256": "de96598c770eb55fdc3174375835a8e261e433308ceb7a386c40a778a88f1957"
+      "lines": 521,
+      "bytes": 27668,
+      "sha256": "c8679e06367a42bb0a47d7a77e0aff88f888101dac6d71796ceaa865ef12664a"
     },
     {
       "path": "tools/selftest/Harness.cs",
@@ -626,21 +716,27 @@
     },
     {
       "path": "tools/selftest/LearnerTests.cs",
-      "lines": 1732,
-      "bytes": 76723,
-      "sha256": "79a74c130a3617c8c7b87cd2fdfd2f3536feb5de7578cdb1b3ad666a8e8f14b9"
+      "lines": 2690,
+      "bytes": 122836,
+      "sha256": "94b5f73f9c26f56d3e4bd09e570bc042dc01145980588a746359ae1f5e5739a6"
     },
     {
       "path": "tools/selftest/Program.cs",
-      "lines": 78,
-      "bytes": 3067,
-      "sha256": "3f686044dc81c18a63c9f81be92daaa423de34349b9d5a60bac77c429925d394"
+      "lines": 82,
+      "bytes": 3247,
+      "sha256": "10fe4e2543e5abfa3b630b2204fbc255e08c6db4274ce8560c35deea80561800"
     },
     {
       "path": "tools/selftest/Selftest.csproj",
       "lines": 28,
       "bytes": 1307,
       "sha256": "637c1656740ae68664f642c92431e8c02c8aca3cb359a61a1e1c2b30b1fd8060"
+    },
+    {
+      "path": "tools/selftest/UpdateSourceTests.cs",
+      "lines": 131,
+      "bytes": 6292,
+      "sha256": "710fa7e648098048755141fde601865e24f5599ae9fd3b39b4353c15554921af"
     },
     {
       "path": "tools/snapshot/PngWriter.cs",
@@ -650,9 +746,9 @@
     },
     {
       "path": "tools/snapshot/Program.cs",
-      "lines": 644,
-      "bytes": 23822,
-      "sha256": "69cb2f3e550b127e278761789bd471b4d2953b3ca5eb220abbf9c22d7a5ae783"
+      "lines": 626,
+      "bytes": 23260,
+      "sha256": "6dadbe49a7aa634be125fee8ca2889fe24cf9ea142e5553b73a2551047929d61"
     },
     {
       "path": "tools/snapshot/Snapshot.csproj",
@@ -662,9 +758,9 @@
     },
     {
       "path": "tools/snapshot/SnapshotOptions.cs",
-      "lines": 374,
-      "bytes": 15091,
-      "sha256": "6f80590e1a4728317f53fc402181a598b87d37dd0774b734a5bd0c490c4e7951"
+      "lines": 371,
+      "bytes": 14990,
+      "sha256": "75a1bf71cc3ab90e375a041fb3832d8de0dafbb138690f09449f853d166a9353"
     },
     {
       "path": "tools/trace.py",
@@ -835,60 +931,6 @@
       "sha256": "cc3a7425d79b37dd8d2cb31f3a9ace3782c97b9dbc8aae410ed791da49718f50"
     },
     {
-      "path": "tools/verify/baseline/es/es-cruise.png",
-      "lines": 0,
-      "bytes": 66649,
-      "sha256": "36eba57fa75e117b816344630c023add11417f6f8f1ac7092171ed50a5d8b7b9"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-full-rpm.png",
-      "lines": 0,
-      "bytes": 67688,
-      "sha256": "53b3f97aba06e25dbe9e5da0c0ef9b106d9e3ea9c5c7319d689641e8cc438b30"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-gear-11.png",
-      "lines": 0,
-      "bytes": 65863,
-      "sha256": "381e5cffc533dbd53fee915855661d4866b55a2858d231e254ea137ad40e9add"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-hot-tires.png",
-      "lines": 0,
-      "bytes": 66852,
-      "sha256": "5a35dda792130010e96047a21eeae2a859d45acdcf1225f286b63fb386b5139f"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-menu-maxrpm-zero.png",
-      "lines": 0,
-      "bytes": 68021,
-      "sha256": "6bcd15c66a5377e9584325a42318cf9a47f7713fa9b5af9c3709dfe0553251d9"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-over-redline.png",
-      "lines": 0,
-      "bytes": 67168,
-      "sha256": "0d0fe6a4a65eace2a617dfd64dffa9548c4a20e1885917a4502c899d978e9fa7"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-redline.png",
-      "lines": 0,
-      "bytes": 66610,
-      "sha256": "96d06925f4d757ca87e1ee0ca2ebea1b072308b06d8c977a5be42cc9b4a21974"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-reverse.png",
-      "lines": 0,
-      "bytes": 66044,
-      "sha256": "a1106094812ca1a20d143be3a25be113c7f59fae0eb703d01b5de6ebfda921e6"
-    },
-    {
-      "path": "tools/verify/baseline/es/es-zero.png",
-      "lines": 0,
-      "bytes": 64740,
-      "sha256": "f3a89354443f5283ecdaef6f15118a28de06b2e85bf6b2a4eab45292acd1c4e0"
-    },
-    {
       "path": "tools/verify/baseline/festival/festival-cruise.png",
       "lines": 0,
       "bytes": 22619,
@@ -995,6 +1037,90 @@
       "lines": 0,
       "bytes": 25194,
       "sha256": "542de43e15c28505d60bb22033eabc938d88b44c0ce5b34ae58d71be739d1ec2"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-apricot/touge-keyviz-pressed.png",
+      "lines": 0,
+      "bytes": 43615,
+      "sha256": "7cf59c36255f19b1d53d080e61eb5f54c14aefe332dee8bb21abe46ee191ef79"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-apricot/touge-keyviz-steer-left.png",
+      "lines": 0,
+      "bytes": 43819,
+      "sha256": "3fb9840864ff6bd389157b677b237cb96df932376db995705cefdf99e252457f"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-bigfish/touge-keyviz-pressed.png",
+      "lines": 0,
+      "bytes": 64282,
+      "sha256": "e8ff12a54b8ae945e119663cb234a265cdd523eeff44a8ead776f9a5ce679c44"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-bigfish/touge-keyviz-steer-left.png",
+      "lines": 0,
+      "bytes": 64796,
+      "sha256": "bccc5ae4bf9734a26be255c84d529d11ac52af731d7d46fbc222084939e3726b"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-nailong/touge-keyviz-pressed.png",
+      "lines": 0,
+      "bytes": 52655,
+      "sha256": "3178b0623864819205420a15658c1c2eec0253e339ed2a8a0e0d2ecf5c76c314"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-nailong/touge-keyviz-steer-left.png",
+      "lines": 0,
+      "bytes": 52787,
+      "sha256": "46cd0192e196ed561673d423966f2a24f366c99e0501526c5e635388f426617b"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-neon/touge-keyviz-pressed.png",
+      "lines": 0,
+      "bytes": 46020,
+      "sha256": "07604d535f31e5faa814713babfb7ae121108bb52b8139a7d05a4742608b93f8"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-neon/touge-keyviz-steer-left.png",
+      "lines": 0,
+      "bytes": 44430,
+      "sha256": "d8fb5eca38465b2be58ca329a13ccefccabbb55dbfdc1151e03c31b1019de267"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-retro/touge-keyviz-pressed.png",
+      "lines": 0,
+      "bytes": 43014,
+      "sha256": "2247601acafd5c3bdf400a8e1da35c1571faef10bd09e6683d7d2b117e9ae30a"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-retro/touge-keyviz-steer-left.png",
+      "lines": 0,
+      "bytes": 42822,
+      "sha256": "b32195fe46a4104ffa0c69f110e6aa48d2c31b8b4f1e58ed4e04819feba1f4db"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-rose/touge-keyviz-pressed.png",
+      "lines": 0,
+      "bytes": 43649,
+      "sha256": "a586c7f7b39ab3715dbcb20823656d88a72b9c22851c0f414b5d7268ba063b67"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-rose/touge-keyviz-steer-left.png",
+      "lines": 0,
+      "bytes": 43795,
+      "sha256": "32c34e6bbb9f241869bcc0cb07c273b8c31e7fa4d92f9c9d1e213e7740b9ef76"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-warmgray/touge-keyviz-pressed.png",
+      "lines": 0,
+      "bytes": 43614,
+      "sha256": "1d3e302f6882ed478a25e337236aea02937a78d716afc8abcbaf97dec51a87f0"
+    },
+    {
+      "path": "tools/verify/baseline/keyviz-warmgray/touge-keyviz-steer-left.png",
+      "lines": 0,
+      "bytes": 43762,
+      "sha256": "3cb4b8919db6204764a99225b224e19bac7bd809acc288d29064bfc6e46bf779"
     },
     {
       "path": "tools/verify/baseline/neon/neon-backdrop-busy.png",
@@ -1184,9 +1310,9 @@
     },
     {
       "path": "tools/verify/baseline/README.md",
-      "lines": 171,
-      "bytes": 9707,
-      "sha256": "d52c491709c15ad893465c765328781dacdef4d72017ebddf8846eabd70c5c55"
+      "lines": 193,
+      "bytes": 11305,
+      "sha256": "f094152bf8d0686ace18aa20b3ef27921a192a1cba7f8602e4882046324e3885"
     },
     {
       "path": "tools/verify/baseline/ring/ring-cruise.png",
@@ -1424,9 +1550,9 @@
     },
     {
       "path": "tools/verify/Program.cs",
-      "lines": 633,
-      "bytes": 25824,
-      "sha256": "45158bf1f62665360afa51633c267dc4828e890ed3e14c16929c0cacf2d07154"
+      "lines": 651,
+      "bytes": 26744,
+      "sha256": "026dab03e6e896b446bd6399c865001e9d67560f1157fa71404ff0e884ad8af1"
     },
     {
       "path": "tools/verify/ResourceProbe.cs",
@@ -1454,15 +1580,15 @@
     },
     {
       "path": "tools/verify/VerifyOptions.cs",
-      "lines": 136,
-      "bytes": 5328,
-      "sha256": "483796b80e58f352865e8514c20037fc8cad63c0705644e52609697eea5ff6db"
+      "lines": 177,
+      "bytes": 7288,
+      "sha256": "2d5048c399e47918f17347ef99d04add58d3a8f2edec91ae425296330610fd12"
     },
     {
       "path": "tools/verify/VerifyScenarios.cs",
-      "lines": 243,
-      "bytes": 11561,
-      "sha256": "6492b4612d70cda43b1180cfc06106fd702375be500b93bf9df131809c20011e"
+      "lines": 264,
+      "bytes": 12476,
+      "sha256": "2059a85438a096e7cbef008b18a22089e6c4ea557498a9278c0a86576cf124bc"
     },
     {
       "path": "tools/verify/WindowEnumCheck.cs",

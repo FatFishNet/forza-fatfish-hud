@@ -21,6 +21,18 @@ public sealed class AppSettings
     /// <summary>换挡提示样式：关闭 / 3 色圆灯；需先开启红区校正。</summary>
     public HudShiftHintStyle ShiftHintStyle { get; set; }
 
+    /// <summary>按键可视化：在 HUD 上显示踏板、转向与升降档状态。</summary>
+    public bool ShowKeyVizPanel { get; set; }
+
+    /// <summary>按键可视化样式：霓虹 / 暖灰 / 浅粉 / 浅杏 / 奶龙 / 大肥鱼 / 复古灰白。</summary>
+    public HudKeyVizStyle KeyVizStyle { get; set; } = HudKeyVizStyle.Neon;
+
+    /// <summary>升档绑定键的虚拟键码（Win32 VK），0 表示未绑定。</summary>
+    public int KeyVizUpKey { get; set; }
+
+    /// <summary>降档绑定键的虚拟键码（Win32 VK），0 表示未绑定。</summary>
+    public int KeyVizDownKey { get; set; }
+
     public bool ShowTirePanel { get; set; } = true;
 
     public bool ShowPerfPanel { get; set; }
@@ -57,6 +69,12 @@ public sealed class AppSettings
     public int CustomAspectWidth { get; set; } = 3440;
 
     public int CustomAspectHeight { get; set; } = 1440;
+
+    /// <summary>
+    /// 更新下载的加速代理前缀（URL 前缀式，例如 <c>https://gh-proxy.org/</c>）。
+    /// 留空表示只用 GitHub 直连。归一化见 <see cref="Update.DownloadSource.NormalizeProxyPrefix"/>。
+    /// </summary>
+    public string UpdateProxyPrefix { get; set; } = Update.DownloadSource.DefaultProxyPrefix;
 
     public HudLayoutProfile Profile16By9 { get; set; } = new();
 

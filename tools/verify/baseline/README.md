@@ -4,7 +4,7 @@
 
 ## 这是什么
 
-13 种样式 × 各自用例的**裁剪图**，只保留 HUD 视口区域（`x=28 y=51 w=1264 h=681`），
+12 种仪表样式 + 7 种按键可视化样式 × 各自用例的**裁剪图**，只保留 HUD 视口区域（`x=28 y=51 w=1264 h=681`），
 去掉桌面壁纸、任务栏、终端窗口等无关像素。
 
 | 样式 | 张数 | 用例 |
@@ -14,7 +14,6 @@
 | shifttree | 8 | 公共集 + `leds` |
 | nfs19 | 10 | 公共集 + `boost-gauge` + `boost-over` + `vacuum` |
 | altezza | 9 | 公共集 + `three-gauges` + `vacuum` |
-| es | 9 | 同上（`redline` / `over-redline`） |
 | ring | 9 | 同上 |
 | driftchain | 9 | 同上 |
 | neon | 10 | 同上 + `backdrop-busy` |
@@ -22,16 +21,37 @@
 | touge | 11 | 同上 + `boost-vacuum` / `boost-positive` |
 | timeattack | 9 | 同上（无增压小表，故不含 boost 用例） |
 | gridarray | 9 | 同上（增压只显示数字、无小表，故不含 boost 用例） |
+| keyviz-neon | 2 | `touge-keyviz-pressed` / `touge-keyviz-steer-left` |
+| keyviz-warmgray | 2 | 同上 |
+| keyviz-rose | 2 | 同上 |
+| keyviz-apricot | 2 | 同上 |
+| keyviz-nailong | 2 | 同上 |
+| keyviz-bigfish | 2 | 同上 |
+| keyviz-retro | 2 | 同上 |
 
 公共集：`cruise` / `full-rpm` / `zero` / `gear-11` / `reverse` / `menu-maxrpm-zero` / `hot-tires`。
 （`vacuum` 不在公共集里 —— 只有**真的画增压表**的样式才发负压，见下。）
 
-合计 **122 张**。
+合计 **127 张**。
+
+### 按键可视化样式为什么各占一个目录
+
+7 个按键样式都在 `--style touge` 下出图，文件名同为 `touge-keyviz-pressed.png` /
+`touge-keyviz-steer-left.png`。若都塞进 `baseline/touge/`，7 份同名文件会互相覆盖；
+而且不开按键的普通 touge 验证（没有这 2 张）会被判定线判「缺失」。所以按键样式各占
+`baseline/keyviz-<样式>/`，文件名仍保持 verify 的原始名字。判定时用目录名过滤：
+
+```bash
+python tools/judge.py temp/verify-keyviz-warmgray --style keyviz-warmgray
+```
+
+候选目录按扁平布局找 `touge-keyviz-pressed.png`，因此 `verify -o temp/verify-keyviz-*`
+的原始输出可以直接喂给 judge，无需整理成子目录。
 
 ## 为什么真空用例只给部分样式
 
 `vacuum` 只在 nfs19 / altezza / classic / festival(GHOST) 这几个**有增压显示**的样式上发，
-其余样式（es / shifttree / ring / driftchain / neon）根本不渲染增压 —— 给它们发负压值
+其余样式（shifttree / ring / driftchain / neon）根本不渲染增压 —— 给它们发负压值
 不会改变任何一个像素，只会多存一张和 `cruise` 逐字节相同的图。
 
 > **neon 连正压也不画**：东京霓虹在原型阶段就移除了增压小表（见
@@ -138,7 +158,7 @@ python tools/verify/make_baseline.py temp/verify-all tools/verify/baseline
 |---|---|---|
 | **ring** | **0.071**（p99 = 0.088） | 环外辉光涨落，墨迹整块跨过 `lum>40` |
 | driftchain | 0.001 | 辉光弱，几乎无影响 |
-| es / classic / shifttree | ≤ 0.004 | 无辉光 |
+| classic / shifttree | ≤ 0.004 | 无辉光 |
 
 所以 `judge.py` 给 `ring` 单独放宽到 `cell_ink = 0.09`（`STYLE_TOLERANCE_OVERRIDES`），
 **不是全局放宽** —— 其余样式保持 0.05，否则会漏报真实改动。
@@ -149,9 +169,9 @@ python tools/verify/make_baseline.py temp/verify-all tools/verify/baseline
 ## 生成环境
 
 ```
-2026-12-03 16:4x  1920×1080  100% 缩放  Windows 11
+2026-12-03 16:4x（仪表样式）/ 2026-12-20（按键样式）  1920×1080  100% 缩放  Windows 11
 HUD 视口 x=28 y=51 w=1264 h=681（模拟窗口固定在左上 20,20，1280×720）
-122 张 / 13 样式 / 4.9 MB；判定线自检 122/122 通过
+127 张 / 19 样式（12 仪表 + 7 按键）/ 5.0 MB；判定线自检 127/127 通过
 ```
 
 基准是**分批长出来的**，每一批只重拍自己那几个样式，其余样式原封不动继续可用：
@@ -166,6 +186,8 @@ HUD 视口 x=28 y=51 w=1264 h=681（模拟窗口固定在左上 20,20，1280×72
 | 峠道 JDM 刻度格数修复（2026-12-02 深夜） | **104** | 仅重拍 touge 11 张：`TickCount` 写死 18 → 改 `千转数 × 2`（与数字 `top` 同源）。10000 量程从「18 格 / 9 个大刻度 + 11 个数字」改成「21 格 / 11 个大刻度」，大刻度与数字逐级对齐。旧 touge 11 张备份在 `temp/baseline-backup-20261202-touge-ticks/` |
 | Time Attack 新增（2026-12-02 夜） | **113** | 新增 timeattack 9 张。彗星尾迹 + D2D 原生虚线环 + 三套红区着色；基准 332×297，默认右下。 |
 | 格阵 GRID-6 新增（2026-12-03） | **122** | 新增 gridarray 9 张。首款矩形长带；基准 598×240，默认 16:9 中下居中。旧 113 张备份在 `temp/baseline-backup-20261203-gridarray/`。**⚠️ 踩过一次坑**：`make_baseline.py` 若喂 `temp/verify-all`（里面躺着 8 个样式的历史截图）会把它们一起重拍——**必须只喂当前样式的临时目录**。 |
+| 按键可视化新增（2026-12-20） | **136** | 新增 `keyviz-neon` / `keyviz-warmgray` / `keyviz-rose` / `keyviz-apricot` / `keyviz-nailong` / `keyviz-bigfish` / `keyviz-retro` 各 2 张（`touge-keyviz-pressed` / `touge-keyviz-steer-left`），共 14 张；只喂这 7 个按键样式的临时目录，13 个仪表样式的 122 张原封未动。 |
+| 移除 ES（2026-12-20） | **127** | 删除 `es/` 9 张（随 ES 仪表样式整体移除），其余 19 个目录 127 张原封未动。旧 9 张备份在 `temp/baseline-backup-es-20261220/`。 |
 
 > 张数对不上时先查 `judge.py` 的「缺失」计数：只跑一个样式时，其它样式的图当然
-> 「找不到」，那不是基准缺图。`--self-check` 才是拿基准跟自己比，它必须 104/104。
+> 「找不到」，那不是基准缺图。`--self-check` 才是拿基准跟自己比，它必须 127/127。

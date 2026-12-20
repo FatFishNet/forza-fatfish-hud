@@ -1021,6 +1021,62 @@
                             </StackPanel>
                             <Grid Height="1" Background="{StaticResource HairlineBrush}" />
 
+                            <Grid MinHeight="92">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,22,40,22">
+                                    <TextBlock Style="{StaticResource RowTitleStyle}" Text="按键可视化" />
+                                    <TextBlock Style="{StaticResource RowDescStyle}" Text="在 HUD 上实时显示离合、手刹、油门、刹车与左右转向；升档、降档遥测里没有，需要绑定你实际使用的按键。" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,24,0,0">
+                                    <ToggleButton x:Name="KeyVizSwitch" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" Margin="12,0,0,0" Checked="KeyVizSwitch_Changed" Unchecked="KeyVizSwitch_Changed" />
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel x:Name="KeyVizOptions" Visibility="Collapsed" Margin="0,0,0,16">
+                                <Grid MinHeight="42">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="按键样式" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource BodyBrush}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="KeyVizHint" Text="✓ 已生效" FontSize="12" Foreground="{StaticResource OkBrush}" VerticalAlignment="Center" Margin="0,0,12,0" Opacity="0" />
+                                        <ComboBox x:Name="KeyVizCombo"
+                                                  Style="{StaticResource SelectStyle}"
+                                                  Width="170"
+                                                  Focusable="False"
+                                                  SelectionChanged="KeyVizCombo_SelectionChanged" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid MinHeight="42">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="升档键" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource BodyBrush}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="KeyVizUpHint" Text="✓ 已生效" FontSize="12" Foreground="{StaticResource OkBrush}" VerticalAlignment="Center" Margin="0,0,12,0" Opacity="0" />
+                                        <Button x:Name="KeyVizUpButton" Content="未绑定" Width="170" Style="{StaticResource SecondaryButtonStyle}" Click="KeyVizUpButton_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid MinHeight="42">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="降档键" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource BodyBrush}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="KeyVizDownHint" Text="✓ 已生效" FontSize="12" Foreground="{StaticResource OkBrush}" VerticalAlignment="Center" Margin="0,0,12,0" Opacity="0" />
+                                        <Button x:Name="KeyVizDownButton" Content="未绑定" Width="170" Style="{StaticResource SecondaryButtonStyle}" Click="KeyVizDownButton_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Style="{StaticResource RowDescStyle}" Text="点按钮后按下键盘上要用的键即可绑定；按 Esc 取消。" />
+                            </StackPanel>
+                            <Grid Height="1" Background="{StaticResource HairlineBrush}" />
+
                             <TextBlock Style="{StaticResource SectionLabelStyle}" Text="HUD 渲染资源占用监测" />
 
                             <Grid MinHeight="92">
@@ -1301,6 +1357,20 @@
                                 <TextBlock x:Name="AboutUpdateStatus"
                                            FontSize="12"
                                            Foreground="#5A5F68"
+                                           VerticalAlignment="Center"
+                                           Margin="12,0,0,0" />
+                            </StackPanel>
+
+                            <TextBlock Style="{StaticResource SectionLabelStyle}" Text="下载加速" Margin="0,20,0,0" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <TextBox x:Name="UpdateProxyBox"
+                                         Style="{StaticResource FieldStyle}"
+                                         Width="320"
+                                         TextAlignment="Left"
+                                         VerticalAlignment="Center"
+                                         LostFocus="UpdateProxyBox_LostFocus" />
+                                <TextBlock Style="{StaticResource RowDescStyle}"
+                                           Text="留空 = 只用 GitHub 直连"
                                            VerticalAlignment="Center"
                                            Margin="12,0,0,0" />
                             </StackPanel>

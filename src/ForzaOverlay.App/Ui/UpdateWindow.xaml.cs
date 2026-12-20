@@ -7,11 +7,13 @@ namespace ForzaOverlay.App.Ui;
 public partial class UpdateWindow : Window
 {
     private readonly UpdateInfo _info;
+    private readonly string? _proxyPrefix;
 
-    public UpdateWindow(UpdateInfo info)
+    public UpdateWindow(UpdateInfo info, string? proxyPrefix = null)
     {
         InitializeComponent();
         _info = info;
+        _proxyPrefix = proxyPrefix;
         VersionText.Text = $"当前版本 {UpdateService.CurrentVersionText} → 新版本 {info.Version}";
         NotesBox.Text = string.IsNullOrWhiteSpace(info.ReleaseNotes)
             ? "（该版本没有更新说明）"
@@ -39,7 +41,7 @@ public partial class UpdateWindow : Window
         try
         {
             Progress<double> progress = new(value => ProgressBar.Value = value * 100);
-            string zipPath = await UpdateService.DownloadAsync(_info, progress);
+            string zipPath = await UpdateService.DownloadAsync(_info, progress, proxyPrefix: _proxyPrefix);
             StatusText.Text = "正在准备更新…";
             string extractDirectory = Path.Combine(UpdateService.GetTempDirectory(), "update-" + _info.Version);
             string scriptPath = UpdateApplier.PrepareApplyScript(zipPath, extractDirectory);
@@ -48,10 +50,13 @@ public partial class UpdateWindow : Window
             UpdateApplier.LaunchAndExit(scriptPath);
         }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or IOException or UnauthorizedAccessException
-            or InvalidOperationException or System.ComponentModel.Win32Exception)
+            or InvalidOperationException or System.ComponentModel.Win32Exception
+            or UpdateDownloadException or UpdateIntegrityException)
         {
             ForzaOverlay.Core.Logging.Diagnostics.Write("更新失败: " + ex);
-            StatusText.Text = "更新失败：" + ex.Message;
+            StatusText.Text = _info.Sha256Hex is null
+                ? "更新失败：" + ex.Message
+                : $"更新失败：{ex.Message}（期望 SHA-256：{_info.Sha256Hex}）";
             InstallButton.IsEnabled = true;
         }
     }

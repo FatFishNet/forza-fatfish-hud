@@ -10,8 +10,7 @@ public enum HudInstrumentStyle
     /// <summary>咬地鲨三表（Lexus Altezza / IS200 仪表集群）。</summary>
     Altezza = 4,
 
-    /// <summary>ES 数字转速盘（单表转速 + 中央车速/档位，青色点阵）。</summary>
-    Es = 5,
+    // 5 原为 ES（数字转速盘），2026-12-20 随样式移除；不要复用，旧配置的 5 会被 SettingsStore.Normalize 回落 Classic。
 
     /// <summary>极简弧环（FH4 极简语言：白色细弧 + 中央档位，超红区转紫并呼吸辉光）。</summary>
     Ring = 6,

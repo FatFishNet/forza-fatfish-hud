@@ -60,7 +60,6 @@ public sealed class HudScene : IDisposable
     private IDWriteTextFormat? _hintSmallFormat;
     private Nfs19Scene? _nfs19Scene;
     private AltezzaScene? _altezzaScene;
-    private EsScene? _esScene;
     private RingScene? _ringScene;
     private DriftChainScene? _driftChainScene;
     private TokyoNeonScene? _tokyoNeonScene;
@@ -68,6 +67,13 @@ public sealed class HudScene : IDisposable
     private TougeJdmScene? _tougeJdmScene;
     private TimeAttackScene? _timeAttackScene;
     private GridArrayScene? _gridArrayScene;
+    private KeyVizNeonScene? _keyVizScene;
+    private KeyVizNeonScene? _keyVizWarmGrayScene;
+    private KeyVizNeonScene? _keyVizRoseScene;
+    private KeyVizNeonScene? _keyVizApricotScene;
+    private KeyVizNailongScene? _keyVizNailongScene;
+    private KeyVizBigFishScene? _keyVizBigFishScene;
+    private KeyVizRetroScene? _keyVizRetroScene;
 
     /// <summary>
     /// 无增压车辆检测。自然吸气车同样会填 Boost 字段且数值漂移，
@@ -167,14 +173,20 @@ public sealed class HudScene : IDisposable
             _ghostPanel = new GhostPanel(_dwrite, _customFonts, _customFamilyName);
             _nfs19Scene = new Nfs19Scene(_dwrite);
             _altezzaScene = new AltezzaScene(_dwrite);
-            _esScene = new EsScene(_dwrite);
             _ringScene = new RingScene(_dwrite, _customFonts);
             _driftChainScene = new DriftChainScene(_dwrite, _customFonts);
             _tokyoNeonScene = new TokyoNeonScene(_dwrite, _customFonts);
             _rallyKingScene = new RallyKingScene(_dwrite, _customFonts);
             _tougeJdmScene = new TougeJdmScene(_dwrite, _customFonts);
             _timeAttackScene = new TimeAttackScene(_dwrite, _customFonts);
-            _gridArrayScene = new GridArrayScene(_dwrite, _customFonts);
+        _gridArrayScene = new GridArrayScene(_dwrite, _customFonts);
+        _keyVizScene = new KeyVizNeonScene(_dwrite, KeyVizNeonPalette.Neon);
+        _keyVizWarmGrayScene = new KeyVizNeonScene(_dwrite, KeyVizNeonPalette.WarmGray);
+        _keyVizRoseScene = new KeyVizNeonScene(_dwrite, KeyVizNeonPalette.Rose);
+        _keyVizApricotScene = new KeyVizNeonScene(_dwrite, KeyVizNeonPalette.Apricot);
+        _keyVizNailongScene = new KeyVizNailongScene(_dwrite);
+        _keyVizBigFishScene = new KeyVizBigFishScene();
+        _keyVizRetroScene = new KeyVizRetroScene(_dwrite);
 
             // 经典面板增压列的定槽：构造期按字体实测一次，之后每帧直接用。
             _classicBoostCells = HudDraw.BuildSignedCells(_dwrite, _classicValueFormat, HudDraw.BoostDecimals, 19f);
@@ -403,22 +415,6 @@ public sealed class HudScene : IDisposable
                 viewportHeight);
         }
 
-        if (settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.Es)
-        {
-            _esScene?.Draw(
-                target,
-                settings.ActiveLayout.EsLayout,
-                _packet,
-                _hasPacket,
-                _shiftLearner,
-                EffectiveMaxRpm(),
-                settings.EnableRedlineCalibration,
-                viewportX,
-                viewportY,
-                viewportWidth,
-                viewportHeight);
-        }
-
         if (settings.ShowPerformancePanel && settings.InstrumentStyle == HudInstrumentStyle.Ring)
         {
             _ringScene?.Draw(
@@ -549,6 +545,106 @@ public sealed class HudScene : IDisposable
         if (settings.ShowPerfPanel)
         {
             DrawPerfPanel(target, settings, viewportX, viewportY, viewportWidth, viewportHeight);
+        }
+
+        if (settings.ShowKeyVizPanel)
+        {
+            bool upKeyDown = KeyVizNeonScene.IsKeyDown(settings.KeyVizUpKey);
+            bool downKeyDown = KeyVizNeonScene.IsKeyDown(settings.KeyVizDownKey);
+            switch (settings.KeyVizStyle)
+            {
+                case HudKeyVizStyle.Nailong:
+                    _keyVizNailongScene?.Draw(
+                        target,
+                        settings.ActiveLayout.KeyVizLayout,
+                        _packet,
+                        _hasPacket,
+                        upKeyDown,
+                        downKeyDown,
+                        viewportX,
+                        viewportY,
+                        viewportWidth,
+                        viewportHeight);
+                    break;
+                case HudKeyVizStyle.BigFish:
+                    _keyVizBigFishScene?.Draw(
+                        target,
+                        settings.ActiveLayout.KeyVizLayout,
+                        _packet,
+                        _hasPacket,
+                        upKeyDown,
+                        downKeyDown,
+                        viewportX,
+                        viewportY,
+                        viewportWidth,
+                        viewportHeight);
+                    break;
+                case HudKeyVizStyle.Retro:
+                    _keyVizRetroScene?.Draw(
+                        target,
+                        settings.ActiveLayout.KeyVizLayout,
+                        _packet,
+                        _hasPacket,
+                        upKeyDown,
+                        downKeyDown,
+                        viewportX,
+                        viewportY,
+                        viewportWidth,
+                        viewportHeight);
+                    break;
+                case HudKeyVizStyle.WarmGray:
+                    _keyVizWarmGrayScene?.Draw(
+                        target,
+                        settings.ActiveLayout.KeyVizLayout,
+                        _packet,
+                        _hasPacket,
+                        upKeyDown,
+                        downKeyDown,
+                        viewportX,
+                        viewportY,
+                        viewportWidth,
+                        viewportHeight);
+                    break;
+                case HudKeyVizStyle.Rose:
+                    _keyVizRoseScene?.Draw(
+                        target,
+                        settings.ActiveLayout.KeyVizLayout,
+                        _packet,
+                        _hasPacket,
+                        upKeyDown,
+                        downKeyDown,
+                        viewportX,
+                        viewportY,
+                        viewportWidth,
+                        viewportHeight);
+                    break;
+                case HudKeyVizStyle.Apricot:
+                    _keyVizApricotScene?.Draw(
+                        target,
+                        settings.ActiveLayout.KeyVizLayout,
+                        _packet,
+                        _hasPacket,
+                        upKeyDown,
+                        downKeyDown,
+                        viewportX,
+                        viewportY,
+                        viewportWidth,
+                        viewportHeight);
+                    break;
+                default:
+                    _keyVizScene?.Draw(
+                        target,
+                        settings.ActiveLayout.KeyVizLayout,
+                        _packet,
+                        _hasPacket,
+                        upKeyDown,
+                        downKeyDown,
+                        viewportX,
+                        viewportY,
+                        viewportWidth,
+                        viewportHeight);
+                    break;
+            }
         }
 
         if (settings.EnableRedlineCalibration && settings.ShiftHintStyle != HudShiftHintStyle.Off)
@@ -1129,7 +1225,6 @@ public sealed class HudScene : IDisposable
     {
         _nfs19Scene?.InvalidateDeviceResources();
         _altezzaScene?.InvalidateDeviceResources();
-        _esScene?.InvalidateDeviceResources();
         _ringScene?.InvalidateDeviceResources();
         _driftChainScene?.InvalidateDeviceResources();
         _tokyoNeonScene?.InvalidateDeviceResources();
@@ -1137,6 +1232,13 @@ public sealed class HudScene : IDisposable
         _tougeJdmScene?.InvalidateDeviceResources();
         _timeAttackScene?.InvalidateDeviceResources();
         _gridArrayScene?.InvalidateDeviceResources();
+        _keyVizScene?.InvalidateDeviceResources();
+        _keyVizWarmGrayScene?.InvalidateDeviceResources();
+        _keyVizRoseScene?.InvalidateDeviceResources();
+        _keyVizApricotScene?.InvalidateDeviceResources();
+        _keyVizNailongScene?.InvalidateDeviceResources();
+        _keyVizBigFishScene?.InvalidateDeviceResources();
+        _keyVizRetroScene?.InvalidateDeviceResources();
         _shiftTreePanel?.InvalidateDeviceResources();
         _ghostPanel?.InvalidateDeviceResources();
         _brushCache.Dispose();
@@ -1164,8 +1266,6 @@ public sealed class HudScene : IDisposable
             _nfs19Scene = null;
             _altezzaScene?.Dispose();
             _altezzaScene = null;
-            _esScene?.Dispose();
-            _esScene = null;
             _ringScene?.Dispose();
             _ringScene = null;
             _driftChainScene?.Dispose();
@@ -1180,6 +1280,20 @@ public sealed class HudScene : IDisposable
             _timeAttackScene = null;
             _gridArrayScene?.Dispose();
             _gridArrayScene = null;
+            _keyVizScene?.Dispose();
+            _keyVizScene = null;
+            _keyVizWarmGrayScene?.Dispose();
+            _keyVizWarmGrayScene = null;
+            _keyVizRoseScene?.Dispose();
+            _keyVizRoseScene = null;
+            _keyVizApricotScene?.Dispose();
+            _keyVizApricotScene = null;
+            _keyVizNailongScene?.Dispose();
+            _keyVizNailongScene = null;
+            _keyVizBigFishScene?.Dispose();
+            _keyVizBigFishScene = null;
+            _keyVizRetroScene?.Dispose();
+            _keyVizRetroScene = null;
             _shiftTreePanel?.Dispose();
             _shiftTreePanel = null;
             _ghostPanel?.Dispose();

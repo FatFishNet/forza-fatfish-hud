@@ -18,11 +18,11 @@ namespace ForzaOverlay.App.Rendering;
 /// 内部坐标仍是原型原值，靠 <see cref="ShiftX"/> / <see cref="ShiftY"/> 平移吸收。
 /// </para>
 /// <para>
-/// 角度制跟咬地鲨 / ES / 极简弧环同系（SVG 制）：<c>0° = 正右</c>、y 轴向下、<see cref="PointOn"/> 用 <c>cos/sin</c>。
+    /// 角度制跟咬地鲨 / 极简弧环同系（SVG 制）：<c>0° = 正右</c>、y 轴向下、<see cref="PointOn"/> 用 <c>cos/sin</c>。
 /// 不要和仿NFS19 / SHIFT TREE 的「0° 正上、sin/-cos」混用 —— 混了弧整体偏，编译却零错误。
 /// </para>
 /// <para>
-/// 配色是 <see cref="Ui.RpmColorScale"/> 的**第五个例外**（前四个：SHIFT TREE、咬地鲨、ES、极简弧环）：
+    /// 配色是 <see cref="Ui.RpmColorScale"/> 的**第四个例外**（前三个：SHIFT TREE、咬地鲨、极简弧环）：
 /// 原型规定转速弧从紫 <c>hsl(268)</c> 线性过渡到青 <c>hsl(185)</c>，红区画斜纹，不走黄→红三段。
 /// </para>
 /// </summary>
@@ -763,7 +763,7 @@ internal sealed class DriftChainScene : IDisposable
             18f);
     }
 
-    /// <summary>极坐标 → 直角坐标。0° 正右、顺时针（y 向下），与咬地鲨 / ES / 极简弧环同系。</summary>
+    /// <summary>极坐标 → 直角坐标。0° 正右、顺时针（y 向下），与咬地鲨 / 极简弧环同系。</summary>
     private static Vector2 PointOn(float radius, float angleDeg)
         => HudDraw.PointOn(Cx, Cy, radius, angleDeg);
 

@@ -387,24 +387,6 @@ internal static class Program
                 break;
             }
 
-            case "es":
-            {
-                using EsScene scene = new(dwrite);
-                scene.Draw(
-                    target,
-                    layout,
-                    packet,
-                    hasPacket: true,
-                    learner,
-                    options.MaxRpm,
-                    useLearnedRedline: false,
-                    viewportX: 0,
-                    viewportY: 0,
-                    viewportWidth: viewportWidth,
-                    viewportHeight: viewportHeight);
-                break;
-            }
-
             case "ring":
             {
                 using RingScene scene = new(dwrite, customFonts);
@@ -545,7 +527,7 @@ internal static class Program
             }
 
             default:
-                throw new ArgumentException($"不支持的样式：{options.Style}（可用：altezza / nfs19 / es / ring / driftchain / neon / rally / touge / timeattack / gridarray）");
+                throw new ArgumentException($"不支持的样式：{options.Style}（可用：altezza / nfs19 / ring / driftchain / neon / rally / touge / timeattack / gridarray）");
         }
     }
 

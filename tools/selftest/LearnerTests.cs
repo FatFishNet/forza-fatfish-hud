@@ -4,6 +4,7 @@ using ForzaOverlay.Core.Learning;
 using ForzaOverlay.Core.Telemetry;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 /// <summary>
 /// C1：<see cref="ShiftPointLearner"/> 的自检用例。
@@ -38,7 +39,7 @@ internal static class LearnerTests
 
         Harness.Case("断油 formula：断油比例 ≥0.88 用系数 1.7", CutFormulaHighFactor);
         Harness.Case("断油 formula：断油比例 <0.88 用系数 1.9", CutFormulaLowFactor);
-        Harness.Case("断油 formula：候选需两次命中才确认（第 21 帧）", CutConfirmedOnce);
+        Harness.Case("断油回落：单次回落定稿即直接写入（不再等第二次）", SingleFallFinalizesImmediately);
         Harness.Case("换挡提示：预警 = 断油×0.93，最佳 = 断油×0.98", ShiftHintRatios);
 
         Harness.Case("零样本：红区回落 0.90（AutoRedlineRatio）", EmptyLearnerFallsBackToAuto);
@@ -63,13 +64,21 @@ internal static class LearnerTests
         Harness.Case("换车：CarOrdinal 变了要重置量程缓存", MaxRpmResetsOnCarChange);
         Harness.Case("换调校：PI 变了不得重置量程缓存（红区不能变大）", MaxRpmSurvivesTuneChange);
 
-        Harness.Case("【闸门】低档车速爬升 +2.6 km/h 仍能学到断油", LowGearSpeedRiseStillLearns);
-        Harness.Case("【闸门】低档车速爬升 8 km/h 超出放宽上限被拒", LowGearTooFastSpeedRiseRejected);
-        Harness.Case("【闸门】高档车速爬升 +4 km/h 被判为高转巡航", HighGearSpeedRiseRejected);
-        Harness.Case("【闸门】高档车速爬升 +1.0 km/h 在容差内能学到", HighGearSmallSpeedRiseAccepted);
         Harness.Case("【闸门】低转发动机 80 转小锯齿能学到", LowRpmEngineSmallAmplitudeLearns);
-        Harness.Case("【闸门】上爬锯齿（半窗口 +200 转）不是平台", ClimbingSawtoothRejected);
-        Harness.Case("【闸门】微爬锯齿（半窗口 +20 转）在平台容差内", SlightDriftStillAccepted);
+        Harness.Case("【闸门】上爬锯齿（每帧创新高）不是平台：拒绝", ClimbingSawtoothRejected);
+        Harness.Case("【闸门】换挡帧定稿：回落 1 幅度未回升就换挡也出证据", UpshiftFrameFinalizesTouch);
+        Harness.Case("【闸门】慢弹跳车：触发后 500ms 超时定稿", SlowBounceFinalizesAfterTimeout);
+        Harness.Case("【闸门】触发那一帧一跳掉 400（>3×幅度）作废", DeepFallDiscarded);
+        Harness.Case("【闸门】触发后继续掉深（换挡落差）仍定稿：手动快换不被误杀", DeepFallAfterTriggerStillFinalizes);
+        Harness.Case("【闸门】降档当帧丢弃：不产证据、不更新 MaxWotRpm", DownshiftFrameIgnored);
+        Harness.Case("【闸门】降档后到下次升挡前整段不采信；升挡后恢复学习", DownshiftHoldUntilUpshift);
+        Harness.Case("【闸门】回落期间车速骤降超过 2 km/h 作废", SpeedDropDuringFallDiscarded);
+        Harness.Case("【闸门】低档车速上涨 ≤5 km/h 仍能学到（相对峰值帧）", LowGearSpeedRiseStillLearns);
+        Harness.Case("【闸门】高档车速上涨 >1.5 km/h 拒绝：高转巡航不是断油", HighGearSpeedRiseRejected);
+        Harness.Case("【闸门】低档车速上涨 >5 km/h 也作废：仍在加速不是断油", LowGearTooFastSpeedRiseRejected);
+        Harness.Case("【闸门】4 档走严格容差 1.5 拒绝，3 档同样涨幅放行", AboveLowGearUsesStrictTolerance);
+        Harness.Case("【闸门】高档车速小涨 ≤1.5 km/h 仍能学到", HighGearSmallSpeedRiseAccepted);
+        Harness.Case("【闸门】回落门槛 = 1 幅度：掉 99 不触发 / 掉 100 触发", FallAmplitudeBoundary);
         Harness.Case("【闸门】油门门槛 0.85：0.824 拒绝 / 0.882 通过", WotThresholdBoundary);
         Harness.Case("【闸门】断油采样滑移闸覆盖全档位：3 档 8.6 拒绝 / 0.4 通过", CutSlipGateCoversAllGears);
         Harness.Case("【闸门】1 档滑移闸比全档位更严：1.35 必须拒绝", CutSlipGateOneStricterThanGlobal);
@@ -77,9 +86,31 @@ internal static class LearnerTests
         Harness.Case("【闸门】转向 0.5 的升挡样本污染不了中位数", SteerGateSkipsShiftSample);
         Harness.Case("【闸门】油门 0.78 的升挡样本污染不了中位数", ThrottleGateSkipsShiftSample);
         Harness.Case("【闸门】滑移/转向/油门临界内时升挡样本必须采到", ShiftGatesAcceptCleanSamples);
-        Harness.Case("【闸门】4 档超出放宽分支，走严格容差", AboveLowGearUsesStrictTolerance);
         Harness.Case("【闸门】升挡中位数只取最近 3 条", ShiftMedianUsesRecentThree);
         Harness.Case("【闸门】原地轰油门 50 秒内换 5 次量程（11000→6000）：什么都不许记录", StationaryRevvingRecordsNothing);
+
+        Harness.Case("证据·老数据无版本字段：正常加载并视为暂定", LegacyProfileWithoutEvidenceLoadsAsProvisional);
+        Harness.Case("证据·老数据低比例断油 + 升挡中位：红区用升挡中位并标记断油未采用", LegacyLowCutUsesShiftMedian);
+        Harness.Case("证据·老数据低比例断油无升挡：回退 MaxWot / 0.90", LegacyLowCutWithoutShiftFallsBack);
+        Harness.Case("证据·单窗口低比例断油：暂定，红区回退 MaxWot", SingleWindowLowCutIsProvisional);
+        Harness.Case("证据·松开油门断开工况后第二个独立窗口：升级可信并走 1.9 公式", SecondIndependentWindowBecomesTrusted);
+        Harness.Case("证据·同一持续全油门里反复确认只算一个独立窗口", RepeatedConfirmationsInSameRunCountOnce);
+        Harness.Case("证据·档位变化断开独立工况窗口", GearChangeStartsNewIndependentWindow);
+        Harness.Case("证据·独立窗口断油值差超过 2%：保持暂定", DivergentIndependentWindowsStayProvisional);
+        Harness.Case("证据·可信断油红区低于升挡中位时：升挡中位托底", TrustedCutRedlineFloorsAtShiftMedian);
+        Harness.Case("证据·暂定高比例断油与升挡中位冲突：仍走公式并采用断油（可信时同）", ProvisionalHighCutConflictUsesFormula);
+        Harness.Case("边界·7499.995 按名义 7500 分档：80 转锯齿拒绝、120 转通过", Nominal7500UsesHighAmplitudeThreshold);
+        Harness.Case("证据·落盘并重载后保留版本与独立窗口", EvidenceFieldsSurviveSaveAndReload);
+        Harness.Case("证据·ClearAll 后独立窗口计数从零开始", ClearAllResetsIndependentEvidence);
+        Harness.Case("触碰·单次回落直接写入：红区走公式且在断油之前", TouchLearnsCutWithinSeconds);
+        Harness.Case("触碰·回落不足 1 幅度（浅抖）不出证据", ShallowDipBelowAmplitudeNoEvidence);
+        Harness.Case("触碰·连续 5 次偏离 2% 后重新学习", OutlierTouchesRelearnAfterFiveDeviations);
+        Harness.Case("触碰·触发帧一跳深掉 400 转（单帧深掉转）不采信", AutoStyleDeepDropProducesNoEvidence);
+        Harness.Case("触碰·抬油再补油的掉转不产证据", LiftRetrimDoesNotArmTouch);
+        Harness.Case("触碰·饱和峰值（≥99% max）不采信", SaturatedTouchPeakRejected);
+        Harness.Case("触碰·打滑段的触碰帧不采信", SlippyTouchFramesNotEvidence);
+        Harness.Case("触碰·1 档触碰（滑移 ≤1.2）也能学到", GearOneTouchStillLearns);
+        Harness.Case("触碰·ClearAll 后未定稿的回落不得跨清档出证据", ClearAllResetsTouchState);
 
         Console.WriteLine();
         Console.WriteLine($"结果：{Harness.Passed} 通过 / {Harness.Failed} 失败（共 {Harness.Passed + Harness.Failed} 条）");
@@ -112,10 +143,14 @@ internal static class LearnerTests
     {
         // 锯齿峰 6840 → 断油 6800。/8000 = 0.85 < 0.88 → 宽红区系数 1.9：
         // 8000 − (8000−6800)×1.9 = 5720 → 0.715
+        // 低比例断油要两个独立工况窗口（可信）才会被采用 —— 单窗口只能算暂定并回退升挡证据链。
         using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
-            LearnSawtooth(learner, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            long tick = 1000;
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            FeedFrameEx(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 6800f, accel: 100);
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
 
             Harness.True("应该学到断油", learner.HasLearnedCut(probe));
@@ -129,27 +164,22 @@ internal static class LearnerTests
         }
     }
 
-    private static void CutConfirmedOnce()
+    private static void SingleFallFinalizesImmediately()
     {
-        // 单次检测只置候选，第二次落在 ±2% 内才确认 —— 避免换挡抖动被当成断油。
-        // 帧数实测：第 20 帧填满窗口（CutMinSamples=20）**当帧**就出候选，
-        // 第 21 帧第二次检测落在 ±2% 内 → 确认。差一帧就完全测不到这条机制。
-        //
-        // 别想着改成读 json 数样本条数：落盘靠 `SaveIntervalMs = 5000` 的 tick 驱动，
-        // 而要凑够 5000ms 就得把帧间隔拉到 40ms×125 帧，那样远超 1200ms 的断油窗口，
-        // 样本会被反复确认塞满 CutValues —— 黑盒看不到「只有 1 条」这个事实。
+        // 新机制：一次回落（峰值 → 回落 ≥1 幅度 → 回升）即定稿写入，不再有候选 / 第二次确认。
         using ShiftPointLearner learner = NewLearner(out string dir);
         try
         {
             long tick = 1000;
-            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 7640, lowRpm: 7520, frames: 20);
-
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7640f);   // 峰值
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7520f);   // 回落 120 → 触发
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
-            Harness.False("第 20 帧刚填满窗口、只置候选，不该算学到", learner.HasLearnedCut(probe));
+            Harness.False("只回落还没回升，不该已写入", learner.HasLearnedCut(probe));
 
-            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 7640, lowRpm: 7520, frames: 1);
-            Harness.True("第 21 帧应完成确认", learner.HasLearnedCut(probe));
-            Harness.Equal("确认值 = 两次检测的平均", learner.GetCutInfo(probe).CutRpm, 7600, 0.5);
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7640f);   // 回升 120 → 定稿
+            Harness.True("回升 1 幅度后当帧定稿写入", learner.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值 − 40", learner.GetCutInfo(probe).CutRpm, 7600, 0.5);
+            Harness.Equal("红区走 1.7 公式", learner.GetRedlineRatio(probe), 7320.0 / 8000.0, 1e-6);
         }
         finally
         {
@@ -711,7 +741,1099 @@ internal static class LearnerTests
         }
     }
 
-    // ── 辅助 ────────────────────────────────────────────────────────────────
+    // ── 证据仲裁（断油独立窗口 / 可信度 / 红区护栏）────────────────────────
+
+    private static void LegacyProfileWithoutEvidenceLoadsAsProvisional()
+    {
+        // 老 JSON：没有 CutEvidenceVersion / IndependentCutValues 字段。
+        // 即使 CutValues 有 4 条一致样本，也只能算暂定（来源不可验证），不能升成可信。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            WriteDirtyProfile(dir, cutValues: [6800, 6800, 6800, 6800], cutRpm: 6800, maxWotRpm: 6840, maxGearSeen: 4);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            // 6800/8000 = 0.85 属低断油比例；暂定 → 不采用断油，回退 MaxWot 6840
+            Harness.False("老数据（无版本字段）不能算已采用断油", learner.HasLearnedCut(probe));
+            Harness.Equal("暂定低比例断油回退 MaxWot", learner.GetRedlineRatio(probe), 6840.0 / 8000.0, 1e-6);
+            Harness.Equal("未采用时 CutRpm 返回兜底值", learner.GetCutInfo(probe).CutRpm, 8000 * ShiftPointLearner.FallbackRedlineRatio, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void LegacyLowCutUsesShiftMedian()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            WriteDirtyProfile(dir, cutValues: [6800], cutRpm: 6800, maxWotRpm: 6840, maxGearSeen: 4,
+                shifts: [(2, 6000), (3, 6000), (4, 6000)]);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("暂定低比例断油不采用", learner.HasLearnedCut(probe));
+            Harness.Equal("红区 = 升挡中位 6000 / 8000", learner.GetRedlineRatio(probe), 6000.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void LegacyLowCutWithoutShiftFallsBack()
+    {
+        // 子例 A：有有效 MaxWot → 红区 = MaxWot / max
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            WriteDirtyProfile(dir, cutValues: [6800], cutRpm: 6800, maxWotRpm: 6840, maxGearSeen: 4);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.Equal("无升挡中位时回退 MaxWot", learner.GetRedlineRatio(probe), 6840.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+
+        // 子例 B：连 MaxWot 都没有 → 固定 0.90
+        ShiftPointLearner learner2 = NewLearner(out string dir2);
+        try
+        {
+            WriteDirtyProfile(dir2, cutValues: [6800], cutRpm: 6800, maxWotRpm: 0, maxGearSeen: 0);
+            ShiftPointLearner reloaded2 = new(dir2);
+            learner2.Dispose();
+            learner2 = reloaded2;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.Equal("连 MaxWot 都没有时回退 0.90", learner2.GetRedlineRatio(probe), ShiftPointLearner.AutoRedlineRatio, 1e-6);
+        }
+        finally
+        {
+            learner2?.Dispose();
+            Cleanup(dir2);
+        }
+    }
+
+    private static void SingleWindowLowCutIsProvisional()
+    {
+        using ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("单窗口低比例断油只是暂定，不采用", learner.HasLearnedCut(probe));
+            Harness.Equal("暂定低比例断油回退 MaxWot", learner.GetRedlineRatio(probe), 6840.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void SecondIndependentWindowBecomesTrusted()
+    {
+        using ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("第一个窗口后仍是暂定", learner.HasLearnedCut(probe));
+
+            // 松开油门一帧 → 工况断开，允许记录第二个独立窗口
+            FeedFrameEx(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 6800f, accel: 100);
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+
+            Harness.True("第二个独立窗口后应采用断油", learner.HasLearnedCut(probe));
+            Harness.Equal("断油点", learner.GetCutInfo(probe).CutRpm, 6800, 0.5);
+            Harness.Equal("可信低比例断油走 1.9 公式", learner.GetRedlineRatio(probe), 5720.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void RepeatedConfirmationsInSameRunCountOnce()
+    {
+        using ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            // 200 帧连续全油门：同一段工况里会反复确认多次，但独立窗口只算 1 个
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 200);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("同窗口反复确认不得升级可信", learner.HasLearnedCut(probe));
+            Harness.Equal("仍按暂定低比例断油回退 MaxWot", learner.GetRedlineRatio(probe), 6840.0 / 8000.0, 1e-6);
+
+            // 松开油门 + 再来一个窗口，才拿到第二个独立证据
+            FeedFrameEx(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 6800f, accel: 100);
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            Harness.True("断开工况后第二个独立窗口才升级可信", learner.HasLearnedCut(probe));
+            Harness.Equal("可信后走 1.9 公式", learner.GetRedlineRatio(probe), 5720.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void GearChangeStartsNewIndependentWindow()
+    {
+        using ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("窗口 1 只是暂定", learner.HasLearnedCut(probe));
+
+            // 升到 5 档：档位变化断开上一段工况
+            FeedFrameEx(learner, ref tick, maxRpm: 8000f, gear: 5, rpm: 6000f);
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 5, highRpm: 6840, lowRpm: 6720, frames: 60);
+
+            Harness.True("档位变化后的第二个独立窗口应升级可信", learner.HasLearnedCut(probe));
+            Harness.Equal("可信低比例断油走 1.9 公式", learner.GetRedlineRatio(probe), 5720.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void DivergentIndependentWindowsStayProvisional()
+    {
+        // 两个独立窗口差 300 转（4.4% > 2%）：不能升级可信
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            WriteDirtyProfile(dir, cutValues: [6800], cutRpm: 6800, maxWotRpm: 6840, maxGearSeen: 4,
+                cutEvidenceVersion: 1, independentCutValues: [6800, 7100]);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("窗口间断油差超过 2%，仍是暂定", learner.HasLearnedCut(probe));
+            Harness.Equal("仍回退 MaxWot", learner.GetRedlineRatio(probe), 6840.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+
+        // 两个独立窗口差 100 转（≤ 2%）：可信
+        ShiftPointLearner learner2 = NewLearner(out string dir2);
+        try
+        {
+            WriteDirtyProfile(dir2, cutValues: [6800], cutRpm: 6800, maxWotRpm: 6840, maxGearSeen: 4,
+                cutEvidenceVersion: 1, independentCutValues: [6800, 6900]);
+            ShiftPointLearner reloaded2 = new(dir2);
+            learner2.Dispose();
+            learner2 = reloaded2;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.True("2% 内的两个独立窗口应可信", learner2.HasLearnedCut(probe));
+            Harness.Equal("可信低比例断油走 1.9 公式", learner2.GetRedlineRatio(probe), 5720.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner2?.Dispose();
+            Cleanup(dir2);
+        }
+    }
+
+    private static void TrustedCutRedlineFloorsAtShiftMedian()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            WriteDirtyProfile(dir, cutValues: [6800], cutRpm: 6800, maxWotRpm: 7000, maxGearSeen: 5,
+                shifts: [(2, 6000), (3, 6000)],
+                cutEvidenceVersion: 1, independentCutValues: [6800, 6800]);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.True("可信断油应采用", learner.HasLearnedCut(probe));
+            // 公式 5720 < 升挡中位 6000 < 断油 6800 → 红区托底到 6000/8000 = 0.75
+            Harness.Equal("可信断油红区不得低于升挡中位", learner.GetRedlineRatio(probe), 6000.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void ProvisionalHighCutConflictUsesFormula()
+    {
+        // 暂定（老数据）+ 高比例断油 7200/8000 = 0.90；升挡中位 7300 ≥ 断油 → 仍走公式 6640/8000、断油采用
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            WriteDirtyProfile(dir, cutValues: [7200], cutRpm: 7200, maxWotRpm: 7300, maxGearSeen: 5,
+                shifts: [(2, 7300), (3, 7300)]);
+            ShiftPointLearner reloaded = new(dir);
+            learner.Dispose();
+            learner = reloaded;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.True("升挡中位 ≥ 断油时仍采用断油", learner.HasLearnedCut(probe));
+            Harness.Equal("冲突时红区走 1.7 公式", learner.GetRedlineRatio(probe), 6640.0 / 8000.0, 1e-6);
+            Harness.Equal("冲突时 CutRpm 返回断油值", learner.GetCutInfo(probe).CutRpm, 7200, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+
+        // 同样数据但独立窗口一致（可信）：仍信断油，红区 = 8000 − (800×1.7) = 6640 → 0.83
+        ShiftPointLearner learner2 = NewLearner(out string dir2);
+        try
+        {
+            WriteDirtyProfile(dir2, cutValues: [7200], cutRpm: 7200, maxWotRpm: 7300, maxGearSeen: 5,
+                shifts: [(2, 7300), (3, 7300)],
+                cutEvidenceVersion: 1, independentCutValues: [7200, 7200]);
+            ShiftPointLearner reloaded2 = new(dir2);
+            learner2.Dispose();
+            learner2 = reloaded2;
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.True("可信断油优先于冲突升挡", learner2.HasLearnedCut(probe));
+            Harness.Equal("可信高比例断油走 1.7 公式", learner2.GetRedlineRatio(probe), 6640.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner2?.Dispose();
+            Cleanup(dir2);
+        }
+    }
+
+    private static void Nominal7500UsesHighAmplitudeThreshold()
+    {
+        using ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            // 标称 7500（float 读成 7499.995）：80 转锯齿低于 100 转幅度门槛，必须学不到
+            FeedSawtooth(learner, ref tick, maxRpm: 7499.995f, gear: 4, highRpm: 7380, lowRpm: 7300, frames: 60);
+            ForzaDataPacket probe = MakePacket(maxRpm: 7499.995f, gear: 4);
+            Harness.False("标称 7500 车 80 转锯齿不该学到（旧实现误入 45 转档）", learner.HasLearnedCut(probe));
+
+            // 断开工况，再喂 120 转锯齿：越过 100 转门槛，必须学到
+            FeedFrameEx(learner, ref tick, maxRpm: 7499.995f, gear: 4, rpm: 7380f, accel: 100);
+            FeedSawtooth(learner, ref tick, maxRpm: 7499.995f, gear: 4, highRpm: 7380, lowRpm: 7260, frames: 60);
+            Harness.True("120 转锯齿越过 100 转门槛，应该学到", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void EvidenceFieldsSurviveSaveAndReload()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            FeedFrameEx(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 6800f, accel: 100);
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.True("保存前应已可信", learner.HasLearnedCut(probe));
+
+            // 推 tick 越过 SaveIntervalMs = 5000 触发一次落盘
+            tick += 6000;
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 6800f);
+            Harness.True("Flush 应完成", learner.Flush());
+
+            string path = Path.Combine(dir, "shift-learning.json");
+            string json = File.ReadAllText(path);
+            Harness.True("落盘应含 CutEvidenceVersion", json.Contains("\"CutEvidenceVersion\": 1", StringComparison.Ordinal));
+            Harness.True("落盘应含 IndependentCutValues", json.Contains("\"IndependentCutValues\"", StringComparison.Ordinal));
+
+            learner.Dispose();
+            ShiftPointLearner reloaded = new(dir);
+            learner = reloaded;
+
+            ForzaDataPacket after = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.True("重载后仍是可信断油", learner.HasLearnedCut(after));
+            Harness.Equal("重载后低比例断油仍走 1.9 公式", learner.GetRedlineRatio(after), 5720.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void ClearAllResetsIndependentEvidence()
+    {
+        using ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("清档前单窗口仍是暂定", learner.HasLearnedCut(probe));
+
+            learner.ClearAll();
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            Harness.False("清档后单窗口不能沿用清档前的独立证据", learner.HasLearnedCut(probe));
+            Harness.Equal("清档后单窗口仍回退 MaxWot", learner.GetRedlineRatio(probe), 6840.0 / 8000.0, 1e-6);
+
+            FeedFrameEx(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 6800f, accel: 100);
+            FeedSawtooth(learner, ref tick, maxRpm: 8000f, gear: 4, highRpm: 6840, lowRpm: 6720, frames: 60);
+            Harness.True("清档后两个独立窗口才可信", learner.HasLearnedCut(probe));
+            Harness.Equal("可信低比例断油走 1.9 公式", learner.GetRedlineRatio(probe), 5720.0 / 8000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    // ── 升挡触碰断油证据（2026-12-18：回落签名状态机）────────────────────
+
+    private static void TouchLearnsCutWithinSeconds()
+    {
+        // 单次触碰（回落 1 幅度后回升）就写入断油 = 峰值 − 40，不再等第二次。
+        // 红区走 1.7 公式（8460/9000 = 0.94 ≥ 0.88）且在断油之前。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500, troughRpm: 8400, shiftRpm: 8460);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 8400f);
+            Harness.True("单次触碰应直接写入断油", learner.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值−40", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+            Harness.Equal("红区走 1.7 公式", learner.GetRedlineRatio(probe), 8082.0 / 9000.0, 1e-6);
+            Harness.True("红区起点必须在断油之前", learner.GetRedlineRatio(probe) * 9000.0 < 8460.0);
+
+            // 第二次触碰在下一档，样本取中位（8460 与 8462 的平均）
+            FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: 4, peakRpm: 8502, troughRpm: 8402, shiftRpm: 8455);
+            ForzaDataPacket probe2 = MakePacket(maxRpm: 9000f, gear: 5, rpm: 8400f);
+            Harness.Equal("两次触碰取中位", learner.GetCutInfo(probe2).CutRpm, 8461, 0.5);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void ShallowDipBelowAmplitudeNoEvidence()
+    {
+        // 峰值 8500 只回落 50 转（< 幅度 100）就换挡：抖动不足 1 个幅度，不出证据。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8450f);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 4, rpm: 8460f);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 8400f);
+            Harness.False("回落不足 1 幅度不得出断油证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void OutlierTouchesRelearnAfterFiveDeviations()
+    {
+        // 先学到 8460（峰值 8500）；随后 5 次触碰峰值 8800（断油 8760，偏离 3.5% > 2%）：
+        // 偏离样本被忽略，连续 5 次才重新学习并写入新中位。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500, troughRpm: 8400, shiftRpm: 8460);
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 8400f);
+            Harness.Equal("首个样本", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+
+            for (int i = 0; i < 4; i++)
+            {
+                FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: (byte)(4 + i), peakRpm: 8800, troughRpm: 8700, shiftRpm: 8760);
+            }
+
+            Harness.Equal("偏离 4 次还没到重学门槛", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+
+            FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: 8, peakRpm: 8800, troughRpm: 8700, shiftRpm: 8760);
+            Harness.Equal("第 5 次偏离触发重新学习", learner.GetCutInfo(probe).CutRpm, 8760, 0.5);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void AutoStyleDeepDropProducesNoEvidence()
+    {
+        // 触发帧一跳深掉 400 转（> 3×幅度 300）：触发当帧即作废；红区照旧走升挡中位（8100/9000 = 0.90）。
+        // ⚠️ 只覆盖「一跳到底」：逐帧慢慢掉转（如 150→300→400）会先触发回落、再定稿 —— 已知风险，待实机自动挡验证。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedAutoStyleShift(learner, ref tick, maxRpm: 9000f, gear: 3);
+            tick += 1500;   // 断开窗口，避免跨档残留帧凑出误检测
+            FeedAutoStyleShift(learner, ref tick, maxRpm: 9000f, gear: 4);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 5, rpm: 7000f);
+            Harness.False("单帧深掉转不得学出断油", learner.HasLearnedCut(probe));
+            Harness.Equal("红区仍走升挡中位", learner.GetRedlineRatio(probe), 8100.0 / 9000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void LiftRetrimDoesNotArmTouch()
+    {
+        // 抬油再补油：峰值后的掉转发生在非资格帧（油门 0.39 < 0.85），状态被清；再补油只形成新高，不出证据。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedLiftRetrim(learner, ref tick, maxRpm: 9000f, gear: 3);
+            FeedLiftRetrim(learner, ref tick, maxRpm: 9000f, gear: 4);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 5, rpm: 7000f);
+            Harness.False("抬油再补油不得当成限速器触碰", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void SaturatedTouchPeakRejected()
+    {
+        // 峰值 8928 ≥ 0.99×9000：饱和帧不进回落峰值 → 无证据。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedSaturatedTouch(learner, ref tick, maxRpm: 9000f, gear: 3);
+            FeedSaturatedTouch(learner, ref tick, maxRpm: 9000f, gear: 4);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 5, rpm: 8000f);
+            Harness.False("饱和峰值不得出触碰证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void SlippyTouchFramesNotEvidence()
+    {
+        // 触碰帧带打滑（2.0 > 1.5）：峰值与回落都不采信；换挡帧干净也救不回来。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedSlippyTouch(learner, ref tick, maxRpm: 9000f, gear: 3);
+            FeedSlippyTouch(learner, ref tick, maxRpm: 9000f, gear: 4);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 5, rpm: 8000f);
+            Harness.False("打滑段的触碰不得出证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void GearOneTouchStillLearns()
+    {
+        // 1 档触碰走更严的滑移闸（1.2），干净触碰照样能学 —— 不能一刀切丢掉 1 档证据。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: 1, peakRpm: 8500, troughRpm: 8400, shiftRpm: 8460);
+            FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: 2, peakRpm: 8502, troughRpm: 8402, shiftRpm: 8455);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8400f);
+            Harness.True("1 档干净触碰应能学到断油", learner.HasLearnedCut(probe));
+            Harness.Equal("断油点 = 两次样本中位", learner.GetCutInfo(probe).CutRpm, 8461, 1.0);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void ClearAllResetsTouchState()
+    {
+        // 清档前：已经触发回落但还没定稿（未回升、未换挡）；ClearAll 后升挡帧不得拿旧峰值出证据。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f);   // 触发回落、未定稿
+            learner.ClearAll();
+
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 4, rpm: 8460f);   // 升挡帧：若旧状态残留就会用 8500 定稿
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 8400f);
+            Harness.False("ClearAll 后旧回落状态不得出证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void UpshiftFrameFinalizesTouch()
+    {
+        // 抖一下就换挡：回落 120 转（≥1 幅度 100）后不再回升，换挡帧直接定稿 → 写入 峰值−40。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f);   // 回落 120 转 → 触发
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 8400f);
+            Harness.False("换挡前还没定稿", learner.HasLearnedCut(probe));
+
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 4, rpm: 8400f);   // 换挡帧定稿
+            Harness.True("换挡帧应定稿写入断油", learner.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值−40", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+            Harness.Equal("红区走 1.7 公式且在断油前", learner.GetRedlineRatio(probe), 8082.0 / 9000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void SlowBounceFinalizesAfterTimeout()
+    {
+        // 慢弹跳车：峰值后回落 1 幅度，之后在谷底附近悬停（不回升、不换挡），触发后 500ms 超时定稿。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f);   // 回落 120 → 触发
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8380f);
+            Harness.False("触发后还没定稿，不该已写入", learner.HasLearnedCut(probe));
+
+            // 在谷底附近悬停：帧距 30ms，喂 16 帧 ≈ 480ms（未到 500ms）
+            for (int i = 0; i < 16; i++)
+            {
+                FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8390f);
+            }
+
+            Harness.False("未满 500ms 不该定稿", learner.HasLearnedCut(probe));
+
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8390f);   // 第 17 帧，累计 ≥500ms
+            Harness.True("触发后 500ms 超时应定稿", learner.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值−40", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void DeepFallDiscarded()
+    {
+        // 触发那一帧一跳掉 400（> 3×幅度 300）：单帧深掉转，整段作废；随后换挡帧也救不回来。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8100f);   // 一次掉 400 > 300 → 作废
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 4, rpm: 8200f);   // 换挡帧
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 8200f);
+            Harness.False("深掉转不得出断油证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void SpeedDropDuringFallDiscarded()
+    {
+        // 回落期间车速骤降（> 2 km/h）→ 降档制动 / 拖档，不是限速器，整段作废。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f, speedKmh: 175f);
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8500f, speedKmh: 175f);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8400f);
+            Harness.False("车速骤降的回落不得出证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    /// **低档车速上涨容差的放宽侧**（≤3 档用 `CutSpeedRiseToleranceLowGear = 5.0`）。
+    /// <para>
+    /// 断油只切断推力、不断惯性，低档短齿比的车回落期间车速仍明显上涨：
+    /// 3 档相对峰值帧涨 4.0 km/h（≤ 5.0）必须照样学到，否则低档样本会被整段丢掉。
+    /// </para>
+    /// </summary>
+    private static void LowGearSpeedRiseStillLearns()
+    {
+        // 峰值帧车速 180（FeedTouchRamp 默认），触发帧与回升帧 184：相对峰值 +4.0 ≤ 低档容差 5.0。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f, speedKmh: 184f);   // 落 120 → 触发（涨 4.0 ≤ 5.0）
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8500f, speedKmh: 184f);   // 回升 → 定稿
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8400f);
+            Harness.True("3 档上涨 4 km/h（≤5）应照常学到", learner.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值 − 40", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    /// **高档车速上涨容差**（`CutSpeedRiseTolerance = 1.5` 的严侧）。
+    /// <para>
+    /// 高档 WOT 涨速本来就小，相对峰值帧涨 2.0 km/h 更像高转巡航，必须整段作废。
+    /// 回升帧压回容差内（181）：谁删掉触发帧那条检查，这帧会替它定稿 → 用例红。
+    /// </para>
+    /// </summary>
+    private static void HighGearSpeedRiseRejected()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 6, peakRpm: 8500);
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 6, rpm: 8380f, speedKmh: 182f);   // 触发帧 +2.0 > 1.5 → 作废
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 6, rpm: 8500f, speedKmh: 181f);   // 容差内，拦不住就定稿
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 6, rpm: 8400f);
+            Harness.False("6 档触发帧上涨 2 km/h（>1.5）不得出证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    /// **低档放宽也有上限**（`CutSpeedRiseToleranceLowGear = 5.0` 的严侧）。
+    /// <para>
+    /// 与 <see cref="LowGearSpeedRiseStillLearns"/> 成对：那条验「≤5 能过」，这条验「&gt;5 必须拒」——
+    /// 回落中涨 6.0 km/h 是真·加速工况，不是限速器弹跳。
+    /// </para>
+    /// </summary>
+    private static void LowGearTooFastSpeedRiseRejected()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f, speedKmh: 180f);   // 落 120 → 触发（车速没涨）
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8300f, speedKmh: 186f);   // 回落中 +6.0 > 5.0 → 作废
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8500f, speedKmh: 180f);   // 容差内，拦不住就定稿
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8400f);
+            Harness.False("3 档回落中上涨 6 km/h（>5）不得出证据", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    /// **低档放宽分支的档位边界**（`CutLowGearThreshold = 3`）。
+    /// <para>
+    /// 同样的涨幅（+3.0 km/h）：4 档已超出放宽分支，按严格容差 1.5 必须拒；
+    /// 3 档在放宽内（≤5）必须过。谁把阈值改成 2 / 4，两条断言各红一边。
+    /// </para>
+    /// </summary>
+    private static void AboveLowGearUsesStrictTolerance()
+    {
+        // 4 档：触发帧 183 / 回升帧 182 都超过严格容差 1.5 → 拒绝。
+        using ShiftPointLearner high = NewLearner(out string dir1);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(high, ref tick, maxRpm: 9000f, gear: 4, peakRpm: 8500);
+            FeedFrameEx(high, ref tick, maxRpm: 9000f, gear: 4, rpm: 8380f, speedKmh: 183f);
+            FeedFrameEx(high, ref tick, maxRpm: 9000f, gear: 4, rpm: 8500f, speedKmh: 182f);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 8400f);
+            Harness.False("4 档上涨 3 km/h（>1.5）不得出证据", high.HasLearnedCut(probe));
+        }
+        finally
+        {
+            high?.Dispose();
+            Cleanup(dir1);
+        }
+
+        // 3 档：同样的涨幅在放宽容差 5.0 内 → 照常学到（对照，钉死阈值就是 3）。
+        using ShiftPointLearner low = NewLearner(out string dir2);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(low, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrameEx(low, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f, speedKmh: 183f);
+            FeedFrameEx(low, ref tick, maxRpm: 9000f, gear: 3, rpm: 8500f, speedKmh: 182f);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8400f);
+            Harness.True("3 档同样的涨幅（≤5）应照常学到", low.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值 − 40", low.GetCutInfo(probe).CutRpm, 8460, 0.5);
+        }
+        finally
+        {
+            low?.Dispose();
+            Cleanup(dir2);
+        }
+    }
+
+    /// <summary>
+    /// **高档车速容差的「刚好通过」侧**（`CutSpeedRiseTolerance = 1.5` 的松侧）。
+    /// <para>
+    /// 与 <see cref="HighGearSpeedRiseRejected"/> 成对把 1.5 夹死：+1.0 km/h 必须过，
+    /// +2.0 必须拒 —— 只测一侧的话，「过严」的变异（如 1.5→0.1）会存活。
+    /// </para>
+    /// </summary>
+    private static void HighGearSmallSpeedRiseAccepted()
+    {
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 6, peakRpm: 8500);
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 6, rpm: 8380f, speedKmh: 181f);   // 触发帧 +1.0 ≤ 1.5
+            FeedFrameEx(learner, ref tick, maxRpm: 9000f, gear: 6, rpm: 8500f, speedKmh: 181f);   // 回升 → 定稿
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 6, rpm: 8400f);
+            Harness.True("6 档上涨 1 km/h（≤1.5）应照常学到", learner.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值 − 40", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void DeepFallAfterTriggerStillFinalizes()
+    {
+        // 触发（回落 ≥1 幅度）之后继续掉深（换挡时 400~900 的落差）不再作废，
+        // 换挡帧照常定稿 → 写入 峰值 − 40（手动快换，如 1103 的 467/539 落差）。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 3, peakRpm: 8500);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8380f);   // 落 120 → 触发
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 7900f);   // 继续掉 600（>3×幅度）不再作废
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 4, rpm: 7800f);   // 换挡帧 → 定稿
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 4, rpm: 7800f);
+            Harness.True("触发后继续掉深，换挡帧仍应定稿", learner.HasLearnedCut(probe));
+            Harness.Equal("断油 = 峰值 − 40", learner.GetCutInfo(probe).CutRpm, 8460, 0.5);
+            Harness.Equal("红区走 1.7 公式", learner.GetRedlineRatio(probe), 8082.0 / 9000.0, 1e-6);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void DownshiftFrameIgnored()
+    {
+        // 降档当帧整帧丢弃：上一档已触发回落也不得在降档帧定稿，也不得更新 MaxWotRpm。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 4, peakRpm: 8500);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 4, rpm: 8380f);   // 落 120 → 触发
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8700f);   // 降档帧（转速被档位拖高）
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8000f);
+            Harness.False("降档帧不得产断油证据", learner.HasLearnedCut(probe));
+            Harness.Equal("降档帧不得更新 MaxWotRpm", learner.GetMaxWotRpm(probe), 8500, 1.0);
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void DownshiftHoldUntilUpshift()
+    {
+        // 降档后到下一次升挡前整段不采信：拖出来的高转不许更新 MaxWotRpm / 产证据；升挡后立即恢复学习。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedTouchRamp(learner, ref tick, maxRpm: 9000f, gear: 4, peakRpm: 8500);   // 先摸到 8500
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8000f);          // 降档 → 进入保护
+
+            // 保护期里的高转 WOT 段：转速被档位拖到 8800，后面还有回落/回升
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8800f);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8650f);
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 3, rpm: 8800f);
+
+            ForzaDataPacket probe = MakePacket(maxRpm: 9000f, gear: 3, rpm: 8000f);
+            Harness.False("降档保护期间不得产断油证据", learner.HasLearnedCut(probe));
+            Harness.Equal("降档保护期间不更新 MaxWotRpm", learner.GetMaxWotRpm(probe), 8500, 1.0);
+
+            // 下一次升挡结束保护（3→4），再正常触碰一次就该学到
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 4, rpm: 8000f);
+            FeedTouchAndShift(learner, ref tick, maxRpm: 9000f, gear: 4, peakRpm: 8500, troughRpm: 8400, shiftRpm: 8460);
+
+            ForzaDataPacket probe2 = MakePacket(maxRpm: 9000f, gear: 5, rpm: 8400f);
+            Harness.True("升挡后应恢复学习", learner.HasLearnedCut(probe2));
+            Harness.Equal("断油 = 峰值 − 40", learner.GetCutInfo(probe2).CutRpm, 8460, 0.5);
+
+            // ⚠️ 关键回归（2026-12-18）：结束保护的那次升挡（3→4）不得把保护期拖高的 8800 写进 Shifts。
+            // 旧实现此时 _gearPeakRpm 被保护冻结为 0，ObserveUpshift 退回 _lastRpm（= 8800）照样入库
+            //（3085 的「5档:8000」同一类脏样本）。不能只用 GetShiftPointRpm 判断 —— 它要 ≥2 条样本
+            // 才返回非 null，单条场景会假通过；这里推 tick 越过 SaveIntervalMs 触发落盘后直接读 json
+            //（与 EvidenceFieldsSurviveSaveAndReload 同一口径）。
+            tick += 6000;
+            FeedFrame(learner, ref tick, maxRpm: 9000f, gear: 5, rpm: 8000f);
+            Harness.True("Flush 应完成", learner.Flush());
+
+            string path = Path.Combine(dir, "shift-learning.json");
+            string json = File.ReadAllText(path);
+            Harness.False(
+                $"结束保护的升挡帧不得把保护期转速（8800）写进 Shifts，实际：{json}",
+                json.Contains("\"Rpm\": 8800", StringComparison.Ordinal));
+            Harness.False(
+                $"3 档不应有任何升挡样本（脏样本入口是 3→4），实际：{json}",
+                json.Contains("\"Gear\": 3", StringComparison.Ordinal));
+            Harness.True(
+                $"下一次正常升挡（4→5）的样本必须照常入库，实际：{json}",
+                json.Contains("\"Rpm\": 8500", StringComparison.Ordinal));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    private static void FallAmplitudeBoundary()
+    {
+        // 回落门槛 = 1 个锯齿幅度（8000 车 100 转）：掉 99 不触发，掉 100 触发并定稿。
+        ShiftPointLearner learner = NewLearner(out string dir);
+        try
+        {
+            long tick = 1000;
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7640f);
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7541f);   // 掉 99 → 不触发
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7640f);   // 回峰
+            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
+            Harness.False("掉 99 转（< 幅度 100）不触发", learner.HasLearnedCut(probe));
+
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7540f);   // 掉 100 → 触发
+            FeedFrame(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: 7640f);   // 回升 → 定稿
+            Harness.True("掉 100 转（= 幅度）应触发并定稿", learner.HasLearnedCut(probe));
+        }
+        finally
+        {
+            learner?.Dispose();
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>从 0.70×max 线性爬到 peakRpm（10 帧、全油门、不打滑），建立本档峰值。</summary>
+    private static void FeedTouchRamp(
+        ShiftPointLearner learner,
+        ref long tick,
+        float maxRpm,
+        byte gear,
+        int peakRpm)
+    {
+        int fromRpm = (int)(maxRpm * 0.70f);
+        for (int i = 0; i < 10; i++)
+        {
+            float rpm = fromRpm + ((peakRpm - fromRpm) * i / 9f);
+            FeedFrame(learner, ref tick, maxRpm, gear, rpm);
+        }
+    }
+
+    /// <summary>
+    /// 喂一次「正常玩家触碰限速器」：全油门爬升（10 帧）→ 断油回落（深度 = 幅度）→
+    /// 回升到峰值 → 升挡。峰值必须 &lt; 0.99×maxRpm（避开饱和闸）。
+    /// </summary>
+    private static void FeedTouchAndShift(
+        ShiftPointLearner learner,
+        ref long tick,
+        float maxRpm,
+        byte gear,
+        int peakRpm,
+        int troughRpm,
+        int shiftRpm)
+    {
+        FeedTouchRamp(learner, ref tick, maxRpm, gear, peakRpm);
+        FeedFrame(learner, ref tick, maxRpm, gear, troughRpm);
+        FeedFrame(learner, ref tick, maxRpm, gear, peakRpm);
+        FeedFrame(learner, ref tick, maxRpm, (byte)(gear + 1), shiftRpm);
+    }
+
+    /// <summary>喂一次「单帧深掉转」：0.90×max 峰值后一帧掉 400 转（>3×幅度），再升挡。</summary>
+    private static void FeedAutoStyleShift(
+        ShiftPointLearner learner,
+        ref long tick,
+        float maxRpm,
+        byte gear)
+    {
+        int peakRpm = (int)(maxRpm * 0.90f);
+        int fromRpm = (int)(maxRpm * 0.70f);
+        for (int i = 0; i < 10; i++)
+        {
+            float rpm = fromRpm + ((peakRpm - fromRpm) * i / 9f);
+            FeedFrame(learner, ref tick, maxRpm, gear, rpm);
+        }
+
+        FeedFrame(learner, ref tick, maxRpm, gear, peakRpm - 400f);   // 一跳掉 400（> 3×幅度）→ 触发帧即作废
+        FeedFrame(learner, ref tick, maxRpm, (byte)(gear + 1), peakRpm - 350f);
+    }
+
+    /// <summary>喂一次「抬油再补油」：峰值后松油掉转（非资格帧），再补油拉回峰值附近升挡。</summary>
+    private static void FeedLiftRetrim(
+        ShiftPointLearner learner,
+        ref long tick,
+        float maxRpm,
+        byte gear)
+    {
+        int peakRpm = (int)(maxRpm - 1000f);
+        int fromRpm = (int)(maxRpm * 0.70f);
+        for (int i = 0; i < 10; i++)
+        {
+            float rpm = fromRpm + ((peakRpm - fromRpm) * i / 9f);
+            FeedFrame(learner, ref tick, maxRpm, gear, rpm);
+        }
+
+        ForzaDataPacket lift = MakePacket(maxRpm, gear, peakRpm - 50f, accel: 100);
+        learner.Update(in lift, tick);
+        tick += 30;
+
+        FeedFrame(learner, ref tick, maxRpm, gear, peakRpm - 150f);
+        FeedFrame(learner, ref tick, maxRpm, gear, peakRpm - 100f);
+        FeedFrame(learner, ref tick, maxRpm, gear, peakRpm - 50f);
+        FeedFrame(learner, ref tick, maxRpm, (byte)(gear + 1), peakRpm - 40f);
+    }
+
+    /// <summary>喂一次「贴满表的触碰」：峰值 ≥ 0.99×max（饱和），谷底与回升帧都在饱和线以下。</summary>
+    private static void FeedSaturatedTouch(
+        ShiftPointLearner learner,
+        ref long tick,
+        float maxRpm,
+        byte gear)
+    {
+        int peakRpm = (int)(maxRpm * 0.992f);
+        int troughRpm = peakRpm - 100;
+        int fromRpm = (int)(maxRpm * 0.70f);
+        for (int i = 0; i < 10; i++)
+        {
+            float rpm = fromRpm + ((peakRpm - fromRpm) * i / 9f);
+            FeedFrame(learner, ref tick, maxRpm, gear, rpm);
+        }
+
+        FeedFrame(learner, ref tick, maxRpm, gear, troughRpm);
+        FeedFrame(learner, ref tick, maxRpm, gear, peakRpm);
+        FeedFrame(learner, ref tick, maxRpm, (byte)(gear + 1), peakRpm - 50f);
+    }
+
+    /// <summary>喂一次「打滑中的触碰」：爬升与回落帧滑移 2.0，只有回升帧与换挡帧干净。</summary>
+    private static void FeedSlippyTouch(
+        ShiftPointLearner learner,
+        ref long tick,
+        float maxRpm,
+        byte gear)
+    {
+        int fromRpm = (int)(maxRpm * 0.70f);
+        for (int i = 0; i < 10; i++)
+        {
+            float rpm = fromRpm + ((8500 - fromRpm) * i / 9f);
+            ForzaDataPacket packet = MakePacket(maxRpm, gear, rpm, slip: 2.0f);
+            learner.Update(in packet, tick);
+            tick += 30;
+        }
+
+        ForzaDataPacket trough = MakePacket(maxRpm, gear, 8400f, slip: 2.0f);
+        learner.Update(in trough, tick);
+        tick += 30;
+
+        FeedFrame(learner, ref tick, maxRpm, gear, 8500f);
+        FeedFrame(learner, ref tick, maxRpm, (byte)(gear + 1), 8460f);
+    }
 
     private static ShiftPointLearner NewLearner(out string directory)
     {
@@ -885,70 +2007,6 @@ internal static class LearnerTests
     }
 
     // ── 闸门边界（2026-12-01 补：这些常量改坏时原用例全部静默存活）────────────────
-
-    /// <summary>
-    /// **低档放宽车速容差**（`CutSpeedRiseToleranceLowGear = 5.0`）。
-    /// <para>
-    /// AGENTS §8：断油只切推力、不断惯性，1 档一个断油周期车速仍会涨约 **2.6 km/h**。
-    /// 容差曾是 1.5，结果低档低动力车**永远学不到断油**。改成 ≤3 档 5 km/h 才修好。
-    /// </para>
-    /// <para>
-    /// ⚠️ **速率必须落在 1.5～5.0 之间，落到 1.5 以下就测不出东西**（第一版踩过）：
-    /// 判定在半窗口（10 帧）上比较，所以实际爬升 = `10 × 每帧增量`。
-    /// 第一版用 0.13 → 只爬 1.3 km/h，**连严格容差都过得去**，于是
-    /// `CutLowGearThreshold` 改成 0（全部走严格分支）时这条用例照样绿 —— 空断言。
-    /// 现用 0.3 → 半窗口爬 3.0 km/h：严格分支 1.5 会拒、放宽分支 5.0 会过，这才夹得住。
-    /// </para>
-    /// </summary>
-    private static void LowGearSpeedRiseStillLearns()
-    {
-        using ShiftPointLearner learner = NewLearner(out string dir);
-        try
-        {
-            long tick = 1000;
-            FeedSawtoothEx(learner, ref tick, maxRpm: 6000f, gear: 1,
-                highRpm: 5740, lowRpm: 5620, frames: 60, speedRisePerFrameKmh: 0.3f);
-
-            ForzaDataPacket probe = MakePacket(maxRpm: 6000f, gear: 1);
-            Harness.True("1 档 + 3.0 km/h 半窗口爬升应该学得到断油（容差 5 km/h）", learner.HasLearnedCut(probe));
-        }
-        finally
-        {
-            learner?.Dispose();
-            Cleanup(dir);
-        }
-    }
-
-    /// <summary>
-    /// **高档严格车速容差**（`CutSpeedRiseTolerance = 1.5`）。
-    /// <para>
-    /// 高档 WOT 涨速本来就小，所以收紧到 1.5 —— 否则「高转巡航」会被当成断油。
-    /// 每帧 +0.2（20 帧 ≈ +4.0 km/h）超过 1.5，必须**学不到**。
-    /// </para>
-    /// <para>
-    /// 这条和上一条成对：一个测「放宽够不够」，一个测「收紧有没有失效」。
-    /// 谁把 `CutLowGearThreshold` 调大、或让高档也走放宽分支，这条会红。
-    /// </para>
-    /// </summary>
-    private static void HighGearSpeedRiseRejected()
-    {
-        using ShiftPointLearner learner = NewLearner(out string dir);
-        try
-        {
-            long tick = 1000;
-            // 半窗口（10 帧）爬 10 × 0.2 = 2.0 km/h，超过 1.5
-            FeedSawtoothEx(learner, ref tick, maxRpm: 8000f, gear: 6,
-                highRpm: 7640, lowRpm: 7520, frames: 60, speedRisePerFrameKmh: 0.2f);
-
-            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 6);
-            Harness.False("6 档 + 2.0 km/h 爬升不该算断油（高转巡航会混进来）", learner.HasLearnedCut(probe));
-        }
-        finally
-        {
-            learner?.Dispose();
-            Cleanup(dir);
-        }
-    }
 
     /// <summary>
     /// **低转发动机的锯齿幅度下限**（`CutSawAmplitudeRpmMinimal = 45`）。
@@ -1181,7 +2239,7 @@ internal static class LearnerTests
     }
 
     /// <summary>
-    /// **升挡样本的转向闸**（`ShiftSamplingSteer = 0.35`）。
+    /// **升挡样本的转向闸**（`ShiftSamplingSteer = 0.4`）。
     /// <para>
     /// 弯中压档后补升的那一帧转向已回正，样本会污染换挡点。
     /// 结构与滑移那条相同：先建基线，再喂「转向 0.5」的脏样本，验证基线没被拉走。
@@ -1248,36 +2306,6 @@ internal static class LearnerTests
     }
 
     /// <summary>
-    /// **低档放宽也有上限**（`CutSpeedRiseToleranceLowGear = 5.0` 的松侧）。
-    /// <para>
-    /// <see cref="LowGearSpeedRiseStillLearns"/> 只证明「≤5 能过」，抓不住把它放宽到 50 的变异。
-    /// 这是最后一条缺口（实测 21 个变异里唯一存活的）。这条补上：1 档半窗口爬 8 km/h
-    /// **必须被拒** —— 否则真·加速工况会被当成断油。
-    /// </para>
-    /// <para>
-    /// 速率 0.8/帧 → 半窗口（10 帧）爬 8.0 km/h，超过 5.0 但低于 50。
-    /// </para>
-    /// </summary>
-    private static void LowGearTooFastSpeedRiseRejected()
-    {
-        using ShiftPointLearner learner = NewLearner(out string dir);
-        try
-        {
-            long tick = 1000;
-            FeedSawtoothEx(learner, ref tick, maxRpm: 6000f, gear: 1,
-                highRpm: 5740, lowRpm: 5620, frames: 60, speedRisePerFrameKmh: 0.8f);
-
-            ForzaDataPacket probe = MakePacket(maxRpm: 6000f, gear: 1);
-            Harness.False("1 档半窗口爬 8 km/h 超过放宽上限 5，不该算断油", learner.HasLearnedCut(probe));
-        }
-        finally
-        {
-            learner?.Dispose();
-            Cleanup(dir);
-        }
-    }
-
-    /// <summary>
     /// **三道升挡闸门的「临界内仍通过」侧**，与三条污染用例成对。
     /// <para>
     /// 只有「脏样本进不来」的用例时，把闸门改**严**（如 `ShiftSamplingSlip` 1.5→0.01）
@@ -1319,36 +2347,6 @@ internal static class LearnerTests
     }
 
     /// <summary>
-    /// **低档放宽分支的关闭侧**（`CutLowGearThreshold = 3`）。
-    /// <para>
-    /// 与 <see cref="LowGearSpeedRiseStillLearns"/> 成对：那条验「≤3 档必须走放宽」，
-    /// 这条验「&gt;3 档必须走严格」。
-    /// 谁把 `CutLowGearThreshold` 改成 10（高档也放宽），这条立刻红。
-    /// </para>
-    /// <para>
-    /// 用 4 档（&gt; 3）+ 半窗口爬 3.0 km/h：严格容差 1.5 会拒。
-    /// </para>
-    /// </summary>
-    private static void AboveLowGearUsesStrictTolerance()
-    {
-        using ShiftPointLearner learner = NewLearner(out string dir);
-        try
-        {
-            long tick = 1000;
-            FeedSawtoothEx(learner, ref tick, maxRpm: 8000f, gear: 4,
-                highRpm: 7640, lowRpm: 7520, frames: 60, speedRisePerFrameKmh: 0.3f);
-
-            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
-            Harness.False("4 档已超出放宽分支（>3），半窗口爬 3.0 km/h 应被拒", learner.HasLearnedCut(probe));
-        }
-        finally
-        {
-            learner?.Dispose();
-            Cleanup(dir);
-        }
-    }
-
-    /// <summary>
     /// **转速平台判据拒掉上爬锯齿**（`CutPlatformDriftRpm = 40`）。
     /// <para>
     /// 真正的断油是锯齿：两半段的峰值都贴着限速器，后半段不再明显更高。
@@ -1376,68 +2374,6 @@ internal static class LearnerTests
 
             ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
             Harness.False("整体持续上爬不是转速平台，不该学成断油", learner.HasLearnedCut(probe));
-        }
-        finally
-        {
-            learner?.Dispose();
-            Cleanup(dir);
-        }
-    }
-
-    /// <summary>
-    /// **转速平台判据的「容差内仍通过」侧**（`CutPlatformDriftRpm = 40`）。
-    /// <para>
-    /// 与 <see cref="ClimbingSawtoothRejected"/> 成对，把 40 从两侧夹死：
-    /// 上一条测「爬 200 必须拒」，这条测「微爬 20 必须过」。
-    /// 只测一侧时，把阈值改**小**（如 40→2，更严格）的变异会存活 —— 实测确实存活过。
-    /// </para>
-    /// <para>
-    /// 这里每帧基准 +2 转，半窗口（10 帧）峰值差约 20 转，&lt; 40，应当通过。
-    /// </para>
-    /// </summary>
-    private static void SlightDriftStillAccepted()
-    {
-        using ShiftPointLearner learner = NewLearner(out string dir);
-        try
-        {
-            long tick = 1000;
-            for (int i = 0; i < 60; i++)
-            {
-                int baseRpm = 7400 + (i * 2);
-                int rpm = i % 2 == 0 ? baseRpm + 120 : baseRpm;
-                FeedFrameEx(learner, ref tick, maxRpm: 8000f, gear: 4, rpm: rpm);
-            }
-
-            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 4);
-            Harness.True("半窗口峰值差约 20 转，在 40 容差内，应该学到", learner.HasLearnedCut(probe));
-        }
-        finally
-        {
-            learner?.Dispose();
-            Cleanup(dir);
-        }
-    }
-
-    /// <summary>
-    /// **高档车速容差的「刚好通过」侧**（`CutSpeedRiseTolerance = 1.5`）。
-    /// <para>
-    /// 上面 <see cref="HighGearSpeedRiseRejected"/> 测的是「+4 km/h 必须拒」，
-    /// 这条测的是「+1.0 km/h 必须过」—— 两条一起把 1.5 夹死。
-    /// 只测一侧的话，把容差改成 0.1 这种「过严」的变异会存活（实测确实存活过）。
-    /// </para>
-    /// </summary>
-    private static void HighGearSmallSpeedRiseAccepted()
-    {
-        using ShiftPointLearner learner = NewLearner(out string dir);
-        try
-        {
-            long tick = 1000;
-            // 半窗口（10 帧）爬 10 × 0.1 = 1.0 km/h，低于 1.5
-            FeedSawtoothEx(learner, ref tick, maxRpm: 8000f, gear: 6,
-                highRpm: 7640, lowRpm: 7520, frames: 60, speedRisePerFrameKmh: 0.1f);
-
-            ForzaDataPacket probe = MakePacket(maxRpm: 8000f, gear: 6);
-            Harness.True("高档 +1.0 km/h 在容差 1.5 内，应该学到", learner.HasLearnedCut(probe));
         }
         finally
         {
@@ -1701,32 +2637,54 @@ internal static class LearnerTests
         double[] cutValues,
         double? cutRpm,
         double maxWotRpm,
-        int maxGearSeen)
+        int maxGearSeen,
+        (int Gear, double Rpm)[]? shifts = null,
+        int? cutEvidenceVersion = null,
+        double[]? independentCutValues = null)
     {
         // BuildKey = CarOrdinal|CarClass|CarPerformanceIndex|round(EngineMaxRpm)|DrivetrainType|NumCylinders
         const string Key = "100|3|900|8000|1|6";
-        string cutList = string.Join(",", cutValues.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
-        string cutRpmText = cutRpm.HasValue
-            ? cutRpm.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
-            : "null";
-
-        string json = $$"""
+        StringBuilder builder = new();
+        builder.Append("{\n  \"").Append(Key).Append("\": {\n");
+        builder.Append("    \"EngineMaxRpm\": 8000,\n");
+        builder.Append("    \"CutRpm\": ").Append(cutRpm.HasValue ? FormatDouble(cutRpm.Value) : "null").Append(",\n");
+        builder.Append("    \"CutValues\": [").Append(string.Join(", ", cutValues.Select(FormatDouble))).Append("],\n");
+        builder.Append("    \"CutCandidate\": null,\n");
+        builder.Append("    \"CutDeviationCount\": 0,\n");
+        builder.Append("    \"MaxWotRpm\": ").Append(FormatDouble(maxWotRpm)).Append(",\n");
+        builder.Append("    \"MaxGearSeen\": ").Append(maxGearSeen).Append(",\n");
+        builder.Append("    \"ShiftDeviationCount\": 0,\n");
+        builder.Append("    \"Shifts\": [");
+        if (shifts is not null && shifts.Length > 0)
         {
-          "{{Key}}": {
-            "EngineMaxRpm": 8000,
-            "CutRpm": {{cutRpmText}},
-            "CutValues": [{{cutList}}],
-            "CutCandidate": null,
-            "CutDeviationCount": 0,
-            "MaxWotRpm": {{maxWotRpm.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
-            "MaxGearSeen": {{maxGearSeen}},
-            "ShiftDeviationCount": 0,
-            "Shifts": []
-          }
+            builder.Append("\n");
+            for (int i = 0; i < shifts.Length; i++)
+            {
+                builder.Append("      { \"Gear\": ").Append(shifts[i].Gear)
+                    .Append(", \"Rpm\": ").Append(FormatDouble(shifts[i].Rpm)).Append(" }");
+                builder.Append(i < shifts.Length - 1 ? ",\n" : "\n    ");
+            }
         }
-        """;
+
+        builder.Append(']');
+        if (cutEvidenceVersion.HasValue)
+        {
+            builder.Append(",\n    \"CutEvidenceVersion\": ").Append(cutEvidenceVersion.Value);
+        }
+
+        if (independentCutValues is not null)
+        {
+            builder.Append(",\n    \"IndependentCutValues\": [")
+                .Append(string.Join(", ", independentCutValues.Select(FormatDouble)))
+                .Append(']');
+        }
+
+        builder.Append("\n  }\n}\n");
 
         Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, "shift-learning.json"), json);
+        File.WriteAllText(Path.Combine(directory, "shift-learning.json"), builder.ToString());
     }
+
+    private static string FormatDouble(double value) =>
+        value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 }

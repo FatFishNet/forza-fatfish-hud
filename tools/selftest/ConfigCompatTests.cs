@@ -366,6 +366,11 @@ internal static class ConfigCompatTests
         Harness.Equal("越界仪表样式应回落经典", (int)raw.InstrumentStyle, (int)HudInstrumentStyle.Classic);
         Harness.Equal("越界宽高比应夹到 5（自定义）", raw.HudAspectRatio, 5);
 
+        // 5 原为 ES，2026-12-20 随样式移除；老配置里的 5 必须回落经典，不能流进界面或绘制。
+        var deprecated = new AppSettings { InstrumentStyle = (HudInstrumentStyle)5 };
+        SettingsStore.Normalize(deprecated);
+        Harness.Equal("已废弃的 5（原 ES）应回落经典", (int)deprecated.InstrumentStyle, (int)HudInstrumentStyle.Classic);
+
         // 合法值不能被误伤 —— 否则就是「为了消警告把功能改坏」。
         var keep = new AppSettings { InstrumentStyle = HudInstrumentStyle.TokyoNeon, HudAspectRatio = 3 };
         SettingsStore.Normalize(keep);
@@ -390,7 +395,7 @@ internal static class ConfigCompatTests
             "RingLayout": null,
             "PerformanceLayout": { "X": 123.5 }
           },
-          "ProfileCustom": { "EsLayout": null }
+          "ProfileCustom": { "RingLayout": null }
         }
         """;
 

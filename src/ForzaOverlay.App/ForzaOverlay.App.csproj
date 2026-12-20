@@ -8,7 +8,7 @@
     <AssemblyName>ForzaFatFishHUD</AssemblyName>
     <Product>Forza Fat Fish HUD</Product>
     <AssemblyTitle>Forza Fat Fish HUD</AssemblyTitle>
-    <Version>1.2.6</Version>
+    <Version>1.2.7</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -33,6 +33,7 @@
     <None Update="Assets\Images\app.ico" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Assets\Images\whale-maid.jpg" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Assets\Images\whale-maid-full.jpg" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Assets\Images\KeyViz\BigFish\*.png" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Assets\Sounds\AE86windchime.mp3" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

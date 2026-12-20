@@ -106,7 +106,7 @@ internal static class Program
         // 2) 准备一份隔离的配置目录，绝不碰用户真实的 config.json。
         string appDirectory = Path.GetDirectoryName(Path.GetFullPath(options.ExecutablePath))!;
         string workDirectory = Path.Combine(outputDirectory, "app-work");
-        PrepareWorkDirectory(appDirectory, workDirectory, options.Style);
+        PrepareWorkDirectory(appDirectory, workDirectory, options.Style, options.KeyViz, options.KeyVizStyle, options.RefreshMode);
 
         // 3) 启动 HUD。
         //    **必须启动 app-work 里的副本**，不能启动原始 exe：
@@ -129,7 +129,7 @@ internal static class Program
         // 前台很容易被别的窗口抢回去（系统焦点转移、控制台输出等），
         // HUD 的每秒轮询就会判「游戏不在前台」而一直不显示。
         // 一边保持数据流、一边保持前台，才能稳定进入显示态。
-        VerifyScenarios.VerifyScenario warmup = VerifyScenarios.For(options.Style)[0];
+        VerifyScenarios.VerifyScenario warmup = VerifyScenarios.For(options.Style, options.KeyViz)[0];
         bool visible = WaitForHudVisibleWhileStreaming(
             hud,
             workDirectory,
@@ -150,7 +150,7 @@ internal static class Program
         Console.WriteLine("  HUD 已显示，开始逐用例截屏（资源判据自此刻再预热 60 秒）");
 
         List<CaptureResult> captures = [];
-        foreach (VerifyScenarios.VerifyScenario scenario in VerifyScenarios.For(options.Style))
+        foreach (VerifyScenarios.VerifyScenario scenario in VerifyScenarios.For(options.Style, options.KeyViz))
         {
             Console.WriteLine($"  用例 {scenario.Name}：{scenario.Description}");
 
@@ -211,7 +211,7 @@ internal static class Program
         }
 
         Console.WriteLine($"长跑采样 {holdSeconds} 秒…");
-        TelemetryFields steady = VerifyScenarios.For(options.Style)[0].Fields;
+        TelemetryFields steady = VerifyScenarios.For(options.Style, options.KeyViz)[0].Fields;
         DateTime deadline = DateTime.Now.AddSeconds(holdSeconds);
         while (DateTime.Now < deadline && !probe.TargetExited)
         {
@@ -236,7 +236,7 @@ internal static class Program
     /// 和 `logs\`，验证污染生产数据很危险。这里用独立目录，跑完可以直接删。
     /// </para>
     /// </summary>
-    private static void PrepareWorkDirectory(string appDirectory, string workDirectory, string style)
+    private static void PrepareWorkDirectory(string appDirectory, string workDirectory, string style, bool keyviz, string keyvizStyle, int refreshMode)
     {
         Directory.CreateDirectory(workDirectory);
 
@@ -263,7 +263,7 @@ internal static class Program
             CopyDirectory(source, Path.Combine(workDirectory, sub));
         }
 
-        WriteConfig(Path.Combine(workDirectory, "config", "config.json"), style);
+        WriteConfig(Path.Combine(workDirectory, "config", "config.json"), style, keyviz, keyvizStyle, refreshMode);
 
         // 清掉「来自网络」标记（Zone.Identifier）：从 zip 解出或经某些传输的文件会带
         // Mark-of-the-Web，带标记的 exe 走任何启动路径都可能被 SmartScreen 拦一下。
@@ -292,7 +292,7 @@ internal static class Program
     /// <c>InstrumentStyle</c> 指定要看的仪表；
     /// <c>PerfLogEnabled=true</c> 开性能日志，拿到 `alloc_kb`（工作集看不出 Gen0 垃圾）。
     /// </summary>
-    private static void WriteConfig(string path, string style)
+    private static void WriteConfig(string path, string style, bool keyviz, string keyvizStyle, int refreshMode)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
@@ -303,7 +303,6 @@ internal static class Program
             "shifttree" => 2,
             "nfs19" => 3,
             "altezza" => 4,
-            "es" => 5,
             "ring" => 6,
             "driftchain" => 7,
             "neon" => 8,
@@ -313,6 +312,17 @@ internal static class Program
             "gridarray" or "grid" => 12,
             _ => 4,
         };
+
+        int keyvizStyleValue = keyvizStyle.ToLowerInvariant() switch
+        {
+              "nailong" => 3,
+              "bigfish" => 4,
+              "retro" => 5,
+              "warmgray" => 6,
+              "rose" => 7,
+              "apricot" => 8,
+              _ => 2,
+          };
 
         // 手写 JSON 而不是引用 AppSettings：验证工具不该依赖被测程序集的内部序列化细节，
         // 而且这样字段改名时能立刻暴露（读不到就会走默认值，现象明显）。
@@ -335,10 +345,12 @@ internal static class Program
           "ShiftHintStyle": 0,
           "ShowTirePanel": true,
           "ShowPerfPanel": false,
+          "ShowKeyVizPanel": {{(keyviz ? "true" : "false")}},
+          "KeyVizStyle": {{keyvizStyleValue}},
           "PerfLogEnabled": true,
           "EnableOverspeedSound": false,
           "BasicPanelBackgroundOpacity": 30,
-          "HudRefreshRate": 0,
+          "HudRefreshRate": {{refreshMode}},
           "AlwaysShowHud": true,
           "HudAspectRatio": 0,
           "CustomAspectWidth": 3440,
@@ -588,6 +600,12 @@ internal static class Program
         writer.WriteLine("# 验证报告");
         writer.WriteLine();
         writer.WriteLine($"- 样式：`{options.Style}`");
+        writer.WriteLine($"- 按键可视化：{(options.KeyViz ? "开" : "关")}");
+        if (options.KeyViz)
+        {
+            writer.WriteLine($"- 按键可视化样式：`{options.KeyVizStyle}`");
+        }
+        writer.WriteLine($"- 刷新率档位：{options.RefreshMode}");
         writer.WriteLine($"- 程序：`{options.ExecutablePath}`");
         writer.WriteLine($"- 时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         writer.WriteLine($"- 采样：{probe.Samples.Count} 个点 / {options.SampleIntervalMs} ms 间隔");

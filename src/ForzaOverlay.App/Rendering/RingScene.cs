@@ -18,11 +18,11 @@ namespace ForzaOverlay.App.Rendering;
 /// 内部坐标仍是原型原值，靠 <see cref="ShiftX"/> / <see cref="ShiftY"/> 平移吸收。
 /// </para>
 /// <para>
-/// 角度制跟咬地鲨 / ES 同系（SVG 制）：<c>0° = 正右</c>、y 轴向下、<see cref="PointOn"/> 用 <c>cos/sin</c>。
+    /// 角度制跟咬地鲨同系（SVG 制）：<c>0° = 正右</c>、y 轴向下、<see cref="PointOn"/> 用 <c>cos/sin</c>。
 /// 不要和仿NFS19 / SHIFT TREE 的「0° 正上、sin/-cos」混用 —— 混了弧整体偏，编译却零错误。
 /// </para>
 /// <para>
-/// 配色是本项目 <see cref="Ui.RpmColorScale"/> 的**第四个例外**（前三个：SHIFT TREE、咬地鲨、ES）：
+    /// 配色是本项目 <see cref="Ui.RpmColorScale"/> 的**第三个例外**（前两个：SHIFT TREE、咬地鲨）：
 /// 原型规定超红区后整条弧变紫 <c>#c86bff</c> 并带呼吸辉光，不走黄→红。
 /// </para>
 /// </summary>
@@ -672,7 +672,7 @@ internal sealed class RingScene : IDisposable
         target.FillGeometry(geometry, GetBrush(target, new Color4(color.R, color.G, color.B, _flash)));
     }
 
-    /// <summary>极坐标 → 直角坐标。0° 正右、顺时针（y 向下），与咬地鲨 / ES 同系。</summary>
+    /// <summary>极坐标 → 直角坐标。0° 正右、顺时针（y 向下），与咬地鲨同系。</summary>
     private static Vector2 PointOn(float radius, float angleDeg)
         => HudDraw.PointOn(Cx, Cy, radius, angleDeg);
 

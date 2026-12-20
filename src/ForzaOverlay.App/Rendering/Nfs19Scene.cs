@@ -139,7 +139,7 @@ internal sealed class Nfs19Scene : IDisposable
     //
     // 实测口径：每帧约 6 组 GradientStopCollection + 6 个渐变画刷 = 12 个
     // D2D 资源对象；60fps 下约 720 次/秒。这正是「只有仿NFS19 一款仪表会让
-    // GPU / CPU 同时升高」的根因 —— 其余仪表（AltezzaScene / EsScene /
+    // GPU / CPU 同时升高」的根因 —— 其余仪表（AltezzaScene /
     // TokyoNeonScene 等）本来就把渐变存成字段只建一次。
     //
     // 不能做成 static：D2D 画刷绑定具体的 ID2D1RenderTarget，设备重建
@@ -1420,7 +1420,7 @@ internal sealed class Nfs19Scene : IDisposable
     }
 
     /// <summary>
-    /// 表盘量程：按千转**向上取整**，夹在 4~16 之间（与环表 / ES / 咬地鲨同一口径）。
+    /// 表盘量程：按千转**向上取整**，夹在 4~16 之间（与环表 / 咬地鲨同一口径）。
     /// <para>
     /// **为什么必须抬到整千**（2026-12-08 用户提问点破的坑）：
     /// 盘面上的数字是整千读数（0、1、2…10），指针和红区却按真实转速定位。
@@ -1433,7 +1433,7 @@ internal sealed class Nfs19Scene : IDisposable
     /// 正确做法是「量程抬到 10000 + 按 10000 均匀铺」，两者必须成套出现。
     /// </para>
     /// <para>
-    /// 与 <c>RingScene.ResolveTachoSpan</c> / <c>EsScene</c> / <c>AltezzaScene</c> 实现一致；
+    /// 与 <c>RingScene.ResolveTachoSpan</c> / <c>AltezzaScene</c> 实现一致；
     /// 各场景**有意各留一份**（不抽公共方法），因为它们对量程范围的夹取上下限不同。
     /// </para>
     /// </summary>
